@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- This address lets anyone add links to someone's page: never leak it. -->
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/client/favicon.svg" type="image/svg+xml" />
+    <title>Add a link · serendipity</title>
+    <script type="module" src="/client/add.ts"></script>
+  </head>
+  <body class="manage add-page">
+    <header class="manage-header">
+      <span class="wordmark">serendipity</span>
+    </header>
+
+    <main>
+      <h1 class="manage-title">Add a link</h1>
+      <form class="add-link" id="add-form" novalidate>
+        <label class="visually-hidden" for="add-url">Link to save</label>
+        <input id="add-url" name="url" type="url" inputmode="url" placeholder="Paste a link to save" autocomplete="off" required />
+        <button class="button button-primary" type="submit" id="add-submit">Save</button>
+      </form>
+      <p class="form-status" id="status" role="status" aria-live="polite"></p>
+      <ul class="added-list" id="added" aria-label="Added just now"></ul>
+      <p class="manage-note">
+        Links you add here go straight to your page. Its title and preview are filled in shortly after.
+      </p>
+    </main>
+  </body>
+</html>

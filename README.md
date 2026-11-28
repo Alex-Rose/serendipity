@@ -19,12 +19,24 @@ Early days. What exists today:
   dashboard.
 - **Web page (`web/`):** a static site that shows a few random links from a
   dashboard as calm, rich cards, with a "Show me others" button.
+- **Server (`server/`):** the same pages with accounts, backed by MongoDB.
+  People sign up with a username and password, get a page at a three-word
+  address, and add, edit and remove links from the browser. See
+  [server/README.md](server/README.md).
+
+There are two ways to run serendipity, and both are maintained:
+
+| | Static site (`web/`) | Server (`server/`) |
+| --- | --- | --- |
+| Hosting | Any static host (GitHub Pages, a web server, blob storage) | A Node.js server (or Docker) and MongoDB |
+| Adding links | From the command line, with the extractor | From the browser |
+| Accounts | None; you create dashboards yourself | Sign-up with username and password |
+| Best for | Yourself, or a few people you set up | Letting anyone make their own page |
 
 Planned:
 
 - **Category-specific metadata** for the kinds of links we decide to support
   (movies, books, git / FOSS projects, ...).
-- Creating and managing dashboards from the web, rather than the command line.
 
 ## Repository layout
 
@@ -32,6 +44,7 @@ Planned:
 | ------------- | ------------------------------------------------------------------ |
 | `extractor/`  | CLI that captures a URL as a link record (TypeScript, Playwright). |
 | `web/`        | Static site that displays dashboards (Vite, TypeScript).           |
+| `server/`     | Server version with accounts (Express, MongoDB); reuses `web/` and `extractor/`. |
 | `.githooks/`  | Git hooks shared by the whole repo (secret / PII scanning).        |
 
 ## Dashboards
@@ -106,6 +119,7 @@ node dist/index.js https://example.com -f markdown     # markdown link card
 node dist/index.js https://example.com -o link.json    # write to a file
 node dist/index.js https://example.com -d ../web/dashboards/<id>   # add to a dashboard
 node dist/index.js -i urls.txt -d ../web/dashboards/<id>           # add many at once
+node dist/index.js -i urls.txt -d ../web/dashboards/<id> -r        # re-capture ones already there
 ```
 
 Useful options (see `--help` for all):
@@ -118,7 +132,12 @@ Useful options (see `--help` for all):
 
 - `-d, --dashboard <dir>`: add the link to a dashboard's `links.json` and save
   its screenshot in the dashboard's `screenshots/`. Links already in the
-  dashboard are skipped.
+  dashboard are skipped without loading the page. The match ignores `http` vs
+  `https`, a leading `www.`, the `#fragment` and a trailing slash. A URL that
+  redirects to a saved link is caught once the page has loaded.
+- `-r, --refresh`: with `-d`, capture links the dashboard already has again
+  and replace their records. Each keeps its original `dateAdded`, and its old
+  screenshot file is deleted.
 - `-f, --format json|markdown|raw`: `raw` dumps everything extracted from the
   page, which helps when designing category-specific metadata.
 - `--screenshot-dir <dir>`: where full-size screenshots go (default
@@ -155,6 +174,15 @@ Dashboards are read from `web/dashboards/` by default. Set
 
 Links need their trailing slash (`/amber-orbit-tulip/`). Most web servers
 redirect to it automatically; `vite preview` doesn't.
+
+### Run the server version
+
+```sh
+docker compose -f server/compose.yaml up --build   # http://localhost:3000
+```
+
+See [server/README.md](server/README.md) for running it without Docker,
+configuration and deployment.
 
 ### Demo on GitHub Pages
 

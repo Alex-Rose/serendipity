@@ -18,10 +18,30 @@ export interface LaunchedPage {
   page: Page;
 }
 
-export async function launchStealthPage(width: number, height: number, headless: boolean): Promise<LaunchedPage> {
+/**
+ * Chromium flags that send all of the browser's traffic through `proxy`,
+ * including to localhost (which Chromium otherwise connects to directly), and
+ * keep WebRTC from making its own UDP connections around it.
+ */
+function proxyArgs(proxy: string | undefined): string[] {
+  if (!proxy) return [];
+  return [
+    `--proxy-server=${proxy}`,
+    "--proxy-bypass-list=<-loopback>",
+    "--force-webrtc-ip-handling-policy",
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+  ];
+}
+
+export async function launchStealthPage(
+  width: number,
+  height: number,
+  headless: boolean,
+  proxy?: string,
+): Promise<LaunchedPage> {
   const browser: Browser = await chromium.launch({
     headless,
-    args: ["--disable-blink-features=AutomationControlled"],
+    args: ["--disable-blink-features=AutomationControlled", ...proxyArgs(proxy)],
   });
   const page: Page = await browser.newPage({ viewport: { width, height } });
   return { browser, page };
@@ -62,6 +82,27 @@ export interface OpenPageOptions {
   timeoutMs: number;
   interactiveFallback: boolean;
   interactiveTimeoutMs: number;
+  /**
+   * Called for the requests the page makes (navigations and subresources);
+   * returning false blocks it. Playwright doesn't call it for redirect hops,
+   * WebSockets or service-worker requests: use `proxy` to control those.
+   */
+  allowRequest?: (url: string) => boolean | Promise<boolean>;
+  /**
+   * An HTTP proxy, e.g. "http://127.0.0.1:8080", for every connection the
+   * browser makes, localhost included. Unlike allowRequest, it also sees
+   * redirect hops, WebSockets and service-worker requests, so a server can
+   * use it to enforce which addresses pages may reach.
+   */
+  proxy?: string;
+}
+
+async function guardRequests(page: Page, allowRequest: OpenPageOptions["allowRequest"]): Promise<void> {
+  if (!allowRequest) return;
+  await page.route("**/*", async (route) => {
+    const allowed = await Promise.resolve(allowRequest(route.request().url())).catch(() => false);
+    await (allowed ? route.continue() : route.abort("blockedbyclient"));
+  });
 }
 
 /**
@@ -70,10 +111,11 @@ export interface OpenPageOptions {
  * re-opens the same URL in a visible window and waits for a human to clear it.
  */
 export async function openResolvedPage(url: string, opts: OpenPageOptions): Promise<LaunchedPage> {
-  let launched = await launchStealthPage(opts.width, opts.height, true);
+  let launched = await launchStealthPage(opts.width, opts.height, true, opts.proxy);
   // Any failure below (navigation error, timeout, unsolved challenge) must
   // close the browser, or it keeps the process alive.
   try {
+    await guardRequests(launched.page, opts.allowRequest);
     await navigate(launched.page, url, opts.timeoutMs);
     if (!(await looksLikeChallengePage(launched.page))) return launched;
 
@@ -86,7 +128,8 @@ export async function openResolvedPage(url: string, opts: OpenPageOptions): Prom
 
     console.error("Bot-check detected — opening a visible browser window. Solve it there to continue...");
     await launched.browser.close();
-    launched = await launchStealthPage(opts.width, opts.height, false);
+    launched = await launchStealthPage(opts.width, opts.height, false, opts.proxy);
+    await guardRequests(launched.page, opts.allowRequest);
     await navigate(launched.page, url, opts.timeoutMs);
 
     if (!(await waitForChallengeToClear(launched.page, opts.interactiveTimeoutMs))) {

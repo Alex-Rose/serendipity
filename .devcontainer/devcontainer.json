@@ -1,21 +1,28 @@
 {
   "name": "serendipity",
-  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/serendipity",
 
-  // Installs mise + the pinned gitleaks (mise.toml), both npm projects, and
+  // Installs mise + the pinned gitleaks (mise.toml), all three npm projects, and
   // Playwright's Chromium with the system libraries it needs. The extractor's
   // "prepare" script also points git at .githooks/.
   "postCreateCommand": "bash .devcontainer/setup.sh",
 
-  // Vite dev server (npm run dev in web/).
-  "forwardPorts": [5173],
+  // The capture feature runs Chromium, which wants some memory.
+  "hostRequirements": { "memory": "8gb" },
+
+  // 5173: static site (npm run dev in web/). 3000: server (npm run dev in server/).
+  // MongoDB runs next to the dev container on localhost:27017.
+  "forwardPorts": [5173, 3000],
   "portsAttributes": {
-    "5173": { "label": "web (vite)", "onAutoForward": "notify" }
+    "5173": { "label": "web (vite)", "onAutoForward": "notify" },
+    "3000": { "label": "server", "onAutoForward": "notify" }
   },
 
   "customizations": {
     "vscode": {
-      "extensions": ["anthropic.claude-code", "dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+      "extensions": ["anthropic.claude-code", "dbaeumer.vscode-eslint", "esbenp.prettier-vscode", "mongodb.mongodb-vscode"]
     }
   }
 }
