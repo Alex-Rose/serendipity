@@ -18,3 +18,7 @@ grep -q 'mise/shims' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$HOME/.loc
 
 # Web
 (cd web && npm install)
+
+# Server: depends on the built extractor (file:../extractor), so build that first.
+(cd extractor && npm run build)
+(cd server && npm install)

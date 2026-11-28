@@ -1,0 +1,20 @@
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/typescript-node:1-24-bookworm
+    volumes:
+      - ..:/workspaces/serendipity:cached
+    command: sleep infinity
+    # Share MongoDB's network namespace so the server's default
+    # MONGODB_URI (mongodb://localhost:27017/serendipity) just works.
+    network_mode: service:mongo
+    depends_on:
+      - mongo
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+
+volumes:
+  mongo-data:
