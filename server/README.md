@@ -110,6 +110,7 @@ kept in memory, per instance.
 | `sessions`            | SHA-256 of each session token, the user, and an expiry (30 days). A TTL index removes expired sessions.   |
 | `links`               | One document per saved link: the extractor's [link record](../README.md#the-link-record) plus `userId` and `urlKey` (see below). |
 | `screenshots` (GridFS)| Full-size screenshots as WebP (1280 px wide), named by each link's `screenshotName`.                      |
+| `addReservations`     | Links being added right now, held against their owner's limits until saved (see below). A TTL index removes any left behind after 15 minutes. |
 
 A page's `/<slug>/links.json` has the same format as a static dashboard's
 `links.json`.
@@ -126,7 +127,8 @@ The capture queue is these documents: each server instance claims the oldest
 one (setting `"running"` and `captureStartedAt`), captures it, and fills in
 the record, keeping a title or description the person already typed. If the
 capture fails the link keeps just its URL; if the URL redirected to a link
-that's already saved, it's removed. Queued links survive a restart, and a
+that's already saved, it's removed, unless the person already gave it a
+title or description, in which case it stays with just its URL. Queued links survive a restart, and a
 claim still `"running"` after 10 minutes (its instance died) is picked up
 again.
 
@@ -140,7 +142,13 @@ Each page can hold up to 10,000 links, and at most 100 can be added in an
 hour and 300 in a day, from the manage page and the add address alike. These
 are far beyond what anyone adding links by hand reaches; they're there so a
 leaked add address or a script can't fill the database. They're counted from
-the saved links, so they hold across restarts and instances.
+the saved links, so they hold across restarts and instances. Each person can
+also have at most 5 adds going at once (a manage-page add holds a browser
+while it captures).
+
+Simultaneous requests can't get past the limits together: each add first
+inserts a document in `addReservations`, then counts the saved links plus the
+reservations ahead of its own, and removes its reservation once it's done.
 
 ## API
 
@@ -168,20 +176,24 @@ the sign-up and login endpoints set.
 - Passwords are hashed with scrypt. Sessions are random 256-bit tokens in an
   `HttpOnly`, `SameSite=Lax` cookie; only their hash is stored.
 - Adding from an add address needs only its token: 192 random bits, so it
-  can't be guessed. It can only add links (never show, edit or remove them),
-  within the per-page limits above, and its captures go through the slow
-  queue.
+  can't be guessed. It can't show, edit or remove links, though trying to add
+  one tells you whether it's already on the page. Adds stay within the
+  per-page limits above, and their captures go through the slow queue.
 - Sign-up and login are rate-limited per IP address, and a login takes the
   same time whether or not the username exists.
 - Changes are only accepted as JSON from the site's own origin, which a
   cross-site form can't send.
 - Saving a link makes the server open that URL. So that nobody can use this
-  to look inside your network, the server refuses links (and blocks every
-  request the page makes, including redirects) to loopback, private,
-  link-local and other non-public addresses. A DNS name that changes its
-  answer between the check and the browser's own lookup could still get
-  through, so don't run the server next to services that trust any caller on
-  the local network, or use a firewall to block it from reaching them.
+  to look inside your network, the server refuses links to loopback, private,
+  link-local and other non-public addresses (cloud metadata endpoints
+  included), and the capture browser can't reach them either: every
+  connection it makes goes through a small proxy inside the server
+  (`src/egress-proxy.ts`), which resolves each host itself, refuses any with a
+  non-public address, and connects to the exact address it checked. That
+  covers redirect hops, subresources, popups, WebSockets and service workers,
+  and a DNS answer that changes between the check and the connection. WebRTC
+  is kept from making its own connections. The proxy is off when
+  `SERENDIPITY_ALLOW_PRIVATE_URLS` is on.
 - Titles and descriptions come from arbitrary web pages and are only ever
   inserted as text. In production, a Content-Security-Policy allows only the
   site's own scripts, styles and fonts.

@@ -64,19 +64,27 @@ async function captureQueued(link: Link): Promise<void> {
   const isKnown = async (candidate: string) =>
     (await links().countDocuments({ userId, urlKey: urlKey(candidate), _id: { $ne: _id } }, { limit: 1 })) > 0;
 
+  const finish = () => links().updateOne(ours, { $unset: { captureStatus: "", captureStartedAt: "" } });
+  // A duplicate is removed, unless the person already gave it a title or
+  // description while it waited: then it stays, with just its URL.
+  const removeDuplicate = async () => {
+    const removed = await links().deleteOne({ ...ours, title: "", description: "" });
+    if (removed.deletedCount === 0) await finish();
+  };
+
   let record;
   try {
     record = await captureLink(url, userId, isKnown);
   } catch (err) {
     console.warn(`Capture failed for ${url}: ${err instanceof Error ? err.message.split("\n")[0] : err}`);
     // Keep the link with just its URL, as when adding it from the manage page.
-    await links().updateOne(ours, { $unset: { captureStatus: "", captureStartedAt: "" } });
+    await finish();
     return;
   }
 
   // It redirected to a page that's already saved.
   if (record === "duplicate") {
-    await links().deleteOne(ours);
+    await removeDuplicate();
     return;
   }
 
@@ -101,7 +109,7 @@ async function captureQueued(link: Link): Promise<void> {
     await deleteScreenshot(record.screenshotName, userId);
     // The final URL was saved in the meantime: this one's a duplicate.
     if (!isDuplicateKey(err)) throw err;
-    await links().deleteOne(ours);
+    await removeDuplicate();
   }
 }
 

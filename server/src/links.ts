@@ -4,7 +4,8 @@ import { parseWebUrl, urlKey } from "serendipity-extractor";
 import { requireUser } from "./auth.ts";
 import { captureLink, deleteScreenshot, isPublicWebUrl } from "./capture.ts";
 import { config } from "./config.ts";
-import { isDuplicateKey, type Link, links } from "./db.ts";
+import type { Request, Response } from "express";
+import { addReservations, isDuplicateKey, type Link, links } from "./db.ts";
 
 const TITLE_MAX = 300;
 const DESCRIPTION_MAX = 1000;
@@ -46,40 +47,73 @@ linkRoutes.get("/", async (req, res) => {
 export const isKnownUrl = async (userId: ObjectId, candidate: string) =>
   (await links().countDocuments({ userId, urlKey: urlKey(candidate) }, { limit: 1 })) > 0;
 
+// ---------- Limits ----------
+//
 // Generous limits that nobody adding links by hand will reach, so a leaked add
 // address (or a script) can't fill up the database. They're counted from the
-// links themselves, so they hold across restarts and instances. Requests at the
-// same instant can each pass the check, so a limit can be overshot by a few.
+// links themselves, so they hold across restarts and instances.
+//
+// Counting and then saving would let simultaneous requests all pass the count.
+// So each add first inserts a reservation, then counts the saved links plus
+// the reservations ahead of its own (ObjectIds give every pair an order):
+// whichever of two simultaneous adds comes second always sees the first. A
+// link that's saved but whose reservation isn't removed yet is counted twice,
+// which can only refuse an add, never let one through.
 export const LIMITS = { total: 10_000, perHour: 100, perDay: 300 };
+/** Adds one person can have going at once (each manage-page add holds a capture). */
+const MAX_ADDS_AT_ONCE = 5;
+/** Longer than any add takes, including a capture waiting for a free browser. */
+const RESERVATION_MS = 15 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
 
-async function limitError(userId: ObjectId): Promise<string | null> {
+async function limitError(userId: ObjectId, ahead: number): Promise<string | null> {
   const addedSince = (ms: number, limit: number) =>
     links().countDocuments({ userId, dateAdded: { $gte: new Date(Date.now() - ms) } }, { limit });
-  const [total, lastHour, lastDay] = await Promise.all([
-    links().countDocuments({ userId }, { limit: LIMITS.total }),
-    addedSince(HOUR, LIMITS.perHour),
-    addedSince(24 * HOUR, LIMITS.perDay),
-  ]);
-  if (total >= LIMITS.total) {
+  const [total, lastHour, lastDay] = (
+    await Promise.all([
+      links().countDocuments({ userId }, { limit: LIMITS.total }),
+      addedSince(HOUR, LIMITS.perHour),
+      addedSince(24 * HOUR, LIMITS.perDay),
+    ])
+  ).map((n) => n + ahead);
+  if (ahead >= MAX_ADDS_AT_ONCE) return "You're already saving several links. Wait for them to finish, then try again.";
+  if (total! >= LIMITS.total) {
     return `Your page has reached its limit of ${LIMITS.total.toLocaleString("en")} links. Remove some to add more.`;
   }
-  if (lastHour >= LIMITS.perHour) return `You've added ${LIMITS.perHour} links in the last hour. Please try again a bit later.`;
-  if (lastDay >= LIMITS.perDay) return `You've added ${LIMITS.perDay} links in the last day. Please try again later.`;
+  if (lastHour! >= LIMITS.perHour) return `You've added ${LIMITS.perHour} links in the last hour. Please try again a bit later.`;
+  if (lastDay! >= LIMITS.perDay) return `You've added ${LIMITS.perDay} links in the last day. Please try again later.`;
   return null;
 }
 
 /**
- * Checks a URL someone wants to save: within their limits, a public web
- * address, and not on their page yet. Returns the normalized URL, or the
- * error response to send.
+ * Runs `add` (which saves at most one link) holding a place within the
+ * user's limits, or sends a 429 if they're reached.
+ */
+export async function withAddReservation(userId: ObjectId, res: Response, add: () => Promise<void>): Promise<void> {
+  const _id = new ObjectId();
+  const now = Date.now();
+  await addReservations().insertOne({ _id, userId, expiresAt: new Date(now + RESERVATION_MS) });
+  try {
+    const ahead = await addReservations().countDocuments({ userId, _id: { $lt: _id }, expiresAt: { $gt: new Date(now) } });
+    const error = await limitError(userId, ahead);
+    if (error) {
+      res.status(429).json({ error });
+      return;
+    }
+    await add();
+  } finally {
+    await addReservations().deleteOne({ _id });
+  }
+}
+
+/**
+ * Checks a URL someone wants to save: a public web address, not on their page
+ * yet. Returns the normalized URL, or the error response to send.
  */
 export async function checkNewUrl(
   userId: ObjectId,
   raw: unknown,
 ): Promise<{ url: string } | { status: number; error: string }> {
-  const overLimit = await limitError(userId);
-  if (overLimit) return { status: 429, error: overLimit };
   const url = typeof raw === "string" ? parseWebUrl(raw) : null;
   if (!url) return { status: 400, error: "That doesn't look like a web address. It should start with https://" };
   if (!(await isPublicWebUrl(url))) {
@@ -99,7 +133,9 @@ export const bareRecord = (url: string) => ({
   metadata: {},
 });
 
-linkRoutes.post("/", async (req, res) => {
+linkRoutes.post("/", (req, res) => withAddReservation(req.user!._id, res, () => saveLink(req, res)));
+
+async function saveLink(req: Request, res: Response): Promise<void> {
   const userId = req.user!._id;
   const checked = await checkNewUrl(userId, req.body?.url);
   if ("error" in checked) {
@@ -141,7 +177,7 @@ linkRoutes.post("/", async (req, res) => {
     return;
   }
   res.status(201).json({ link: linkForOwner(link), warning });
-});
+}
 
 linkRoutes.patch("/:id", async (req, res) => {
   const _id = linkId(req.params.id);

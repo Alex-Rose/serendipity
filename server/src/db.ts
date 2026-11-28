@@ -46,6 +46,16 @@ export interface Link {
   captureStartedAt?: Date;
 }
 
+/**
+ * A link being added right now, counted towards the user's limits until it's
+ * saved (see reserveAdd in links.ts). Expires on its own if the server dies.
+ */
+export interface AddReservation {
+  _id: ObjectId;
+  userId: ObjectId;
+  expiresAt: Date;
+}
+
 const client = new MongoClient(config.mongoUri);
 let db: Db;
 
@@ -61,6 +71,8 @@ export async function connect(): Promise<void> {
     links().createIndex({ userId: 1, urlKey: 1 }, { unique: true }),
     links().createIndex({ userId: 1, dateAdded: -1 }),
     links().createIndex({ captureStatus: 1, dateAdded: 1 }, { sparse: true }),
+    addReservations().createIndex({ userId: 1, _id: 1 }),
+    addReservations().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     db.collection("screenshots.files").createIndex({ filename: 1, "metadata.userId": 1 }),
   ]);
 }
@@ -81,6 +93,7 @@ export const disconnect = () => client.close();
 export const users = () => db.collection<User>("users");
 export const sessions = () => db.collection<Session>("sessions");
 export const links = () => db.collection<Link>("links");
+export const addReservations = () => db.collection<AddReservation>("addReservations");
 export const screenshots = () => new GridFSBucket(db, { bucketName: "screenshots" });
 
 export function isDuplicateKey(err: unknown): boolean {

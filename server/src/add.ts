@@ -14,7 +14,7 @@ import { urlKey } from "serendipity-extractor";
 import { requireUser } from "./auth.ts";
 import { config } from "./config.ts";
 import { isDuplicateKey, type Link, links, type User, users } from "./db.ts";
-import { bareRecord, checkNewUrl } from "./links.ts";
+import { bareRecord, checkNewUrl, withAddReservation } from "./links.ts";
 import { wakeQueue } from "./queue.ts";
 
 /** 192 random bits, as 32 base64url characters. */
@@ -59,27 +59,29 @@ addRoutes.post("/:token", async (req, res) => {
     res.status(404).json({ error: "This address doesn't work any more. Get the current one from your links page." });
     return;
   }
-  const checked = await checkNewUrl(user._id, req.body?.url);
-  if ("error" in checked) {
-    res.status(checked.status).json({ error: checked.error });
-    return;
-  }
+  await withAddReservation(user._id, res, async () => {
+    const checked = await checkNewUrl(user._id, req.body?.url);
+    if ("error" in checked) {
+      res.status(checked.status).json({ error: checked.error });
+      return;
+    }
 
-  const link: Link = {
-    ...bareRecord(checked.url),
-    _id: new ObjectId(),
-    userId: user._id,
-    urlKey: urlKey(checked.url),
-    dateAdded: new Date(),
-    ...(config.capture ? { captureStatus: "queued" as const } : {}),
-  };
-  try {
-    await links().insertOne(link);
-  } catch (err) {
-    if (!isDuplicateKey(err)) throw err;
-    res.status(409).json({ error: "That link is already on your page." });
-    return;
-  }
-  wakeQueue();
-  res.status(202).json({ url: link.url, queued: config.capture });
+    const link: Link = {
+      ...bareRecord(checked.url),
+      _id: new ObjectId(),
+      userId: user._id,
+      urlKey: urlKey(checked.url),
+      dateAdded: new Date(),
+      ...(config.capture ? { captureStatus: "queued" as const } : {}),
+    };
+    try {
+      await links().insertOne(link);
+    } catch (err) {
+      if (!isDuplicateKey(err)) throw err;
+      res.status(409).json({ error: "That link is already on your page." });
+      return;
+    }
+    wakeQueue();
+    res.status(202).json({ url: link.url, queued: config.capture });
+  });
 });

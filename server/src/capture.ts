@@ -4,6 +4,7 @@ import { buildRecord, capturePage, type LinkRecord, screenshotThumbnail, screens
 import type { ObjectId } from "mongodb";
 import { config } from "./config.ts";
 import { screenshots } from "./db.ts";
+import { egressProxy } from "./egress-proxy.ts";
 
 // ---------- Keeping captures off private networks ----------
 
@@ -19,6 +20,21 @@ for (const [net, prefix] of [["::", 127], ["fc00::", 7], ["fe80::", 10], ["ff00:
 // BlockList also checks IPv4-mapped IPv6 addresses (::ffff:127.0.0.1) against the IPv4 ranges.
 const isPrivateAddress = (address: string) => privateRanges.check(address, isIP(address) === 6 ? "ipv6" : "ipv4");
 
+/**
+ * Resolves a host name (or takes an IP address) and returns an address to
+ * connect to, or null if it doesn't resolve or any of its addresses is private.
+ */
+export async function publicAddress(hostname: string): Promise<string | null> {
+  const host = hostname.replace(/^\[|\]$/g, "");
+  try {
+    const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
+    if (addresses.length === 0 || addresses.some(({ address }) => isPrivateAddress(address))) return null;
+    return addresses[0]!.address;
+  } catch {
+    return null;
+  }
+}
+
 /** True if the URL is http(s) and its host resolves only to public addresses. */
 export async function isPublicWebUrl(url: string): Promise<boolean> {
   let parsed: URL;
@@ -29,13 +45,7 @@ export async function isPublicWebUrl(url: string): Promise<boolean> {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
   if (config.allowPrivateUrls) return true;
-  const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  try {
-    const addresses = isIP(host) ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
-    return addresses.length > 0 && addresses.every(({ address }) => !isPrivateAddress(address));
-  } catch {
-    return false;
-  }
+  return (await publicAddress(parsed.hostname)) !== null;
 }
 
 // ---------- Capture ----------
@@ -68,6 +78,9 @@ export async function captureLink(
   userId: ObjectId,
   isKnown: (finalUrl: string) => Promise<boolean>,
 ): Promise<LinkRecord | "duplicate"> {
+  // Every connection goes through the egress proxy, which refuses private
+  // addresses, redirect hops included. Not needed when they're allowed.
+  const proxy = config.allowPrivateUrls ? undefined : await egressProxy();
   const page = await withCaptureSlot(() =>
     capturePage(url, {
       width: 1920,
@@ -76,13 +89,26 @@ export async function captureLink(
       interactiveFallback: false,
       interactiveTimeoutMs: 0,
       allowRequest: isPublicWebUrl,
-      shouldExtract: async (finalUrl) => urlKey(finalUrl) === urlKey(url) || !(await isKnown(finalUrl)),
+      proxy,
+      shouldExtract: async (finalUrl) => {
+        // The proxy already guarantees this; checked again in case it's bypassed somehow.
+        if (!(await isPublicWebUrl(finalUrl))) throw new Error(`Refused a non-public address: ${finalUrl}`);
+        return urlKey(finalUrl) === urlKey(url) || !(await isKnown(finalUrl));
+      },
     }),
   );
   if (!page) return "duplicate";
 
   const screenshotName = `${slugFromUrl(page.meta.finalUrl)}-${Date.now()}.webp`;
+  // Everything that can fail runs before the upload, so a failure leaves no file behind.
   const webp = await screenshotWebp(page.screenshotPng, FULL_SCREENSHOT_WIDTH);
+  const record = buildRecord({
+    meta: page.meta,
+    classification: page.classification,
+    details: page.details,
+    screenshot: await screenshotThumbnail(page.screenshotPng, 400),
+    screenshotName,
+  });
   await new Promise<void>((resolve, reject) => {
     screenshots()
       .openUploadStream(screenshotName, { metadata: { userId, contentType: "image/webp" } })
@@ -91,13 +117,7 @@ export async function captureLink(
       .end(webp);
   });
 
-  return buildRecord({
-    meta: page.meta,
-    classification: page.classification,
-    details: page.details,
-    screenshot: await screenshotThumbnail(page.screenshotPng, 400),
-    screenshotName,
-  });
+  return record;
 }
 
 export async function deleteScreenshot(name: string, userId: ObjectId): Promise<void> {
