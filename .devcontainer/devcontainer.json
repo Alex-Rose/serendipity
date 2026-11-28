@@ -4,6 +4,11 @@
   "service": "app",
   "workspaceFolder": "/workspaces/serendipity",
 
+  // Claude Code CLI (`claude`), via Anthropic's official dev container feature.
+  "features": {
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+
   // Installs mise + the pinned gitleaks (mise.toml), all three npm projects, and
   // Playwright's Chromium with the system libraries it needs. The extractor's
   // "prepare" script also points git at .githooks/.
