@@ -1,0 +1,21 @@
+{
+  "name": "serendipity",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+
+  // Installs mise + the pinned gitleaks (mise.toml), both npm projects, and
+  // Playwright's Chromium with the system libraries it needs. The extractor's
+  // "prepare" script also points git at .githooks/.
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+
+  // Vite dev server (npm run dev in web/).
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "web (vite)", "onAutoForward": "notify" }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": ["anthropic.claude-code", "dbaeumer.vscode-eslint", "esbenp.prettier-vscode"]
+    }
+  }
+}
