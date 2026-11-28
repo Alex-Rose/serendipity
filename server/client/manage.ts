@@ -7,6 +7,8 @@ import { api, ApiError, type Me } from "./api.ts";
 
 interface Link extends LinkRecord {
   id: string;
+  /** Added from the add address and still waiting for its preview. */
+  pending: boolean;
 }
 
 const list = document.getElementById("link-list") as HTMLUListElement;
@@ -18,6 +20,9 @@ const addUrl = document.getElementById("add-url") as HTMLInputElement;
 const addSubmit = document.getElementById("add-submit") as HTMLButtonElement;
 const pageLink = document.getElementById("page-link") as HTMLAnchorElement;
 const copyButton = document.getElementById("copy-link") as HTMLButtonElement;
+const addAddress = document.getElementById("add-address") as HTMLAnchorElement;
+const copyAddAddress = document.getElementById("copy-add-address") as HTMLButtonElement;
+const replaceAddAddress = document.getElementById("replace-add-address") as HTMLButtonElement;
 
 let links: Link[] = [];
 
@@ -80,6 +85,7 @@ function viewItem(link: Link): HTMLLIElement {
   meta.append(el("span", "", domainOf(link.url)));
   const saved = savedAgo(link.dateAdded);
   if (saved) meta.append(el("span", "", saved));
+  if (link.pending) meta.append(el("span", "", "Getting a preview…"));
   body.append(title, meta);
   if (link.description) body.append(el("p", "link-description", link.description));
 
@@ -158,6 +164,37 @@ function updateCounts() {
 function renderAll() {
   list.replaceChildren(...links.map(viewItem));
   updateCounts();
+  watchPending();
+}
+
+// Links added from the add address get their preview in the background:
+// check back until they all have it.
+let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+
+function watchPending() {
+  clearTimeout(pendingTimer);
+  if (!links.some((l) => l.pending)) return;
+  pendingTimer = setTimeout(async () => {
+    try {
+      const fresh = new Map((await api<Link[]>("/links")).map((l) => [l.id, l]));
+      for (const link of links.filter((l) => l.pending)) {
+        const item = list.querySelector<HTMLLIElement>(`.link-item[data-id="${link.id}"]:not(.is-editing)`);
+        const update = fresh.get(link.id);
+        if (!update) {
+          // It turned out to be a link that was already saved.
+          links = links.filter((l) => l.id !== link.id);
+          item?.remove();
+        } else if (!update.pending) {
+          links = links.map((l) => (l.id === update.id ? update : l));
+          item?.replaceWith(viewItem(update));
+        }
+      }
+      updateCounts();
+      watchPending();
+    } catch (err) {
+      handleError(err);
+    }
+  }, 4000);
 }
 
 // ---------- Actions ----------
@@ -215,20 +252,44 @@ document.getElementById("logout")!.addEventListener("click", async () => {
   location.assign("/");
 });
 
-copyButton.addEventListener("click", async () => {
+function copyOnClick(button: HTMLButtonElement, link: HTMLAnchorElement) {
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(link.href);
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Couldn't copy";
+    }
+    setTimeout(() => (button.textContent = "Copy link"), 2000);
+  });
+}
+copyOnClick(copyButton, pageLink);
+copyOnClick(copyAddAddress, addAddress);
+
+function showAddAddress(token: string) {
+  addAddress.href = `/add/${token}`;
+  addAddress.textContent = `${location.host}/add/${token}`;
+}
+
+replaceAddAddress.addEventListener("click", async () => {
+  if (!confirm("Get a new address? The current one will stop working.")) return;
   try {
-    await navigator.clipboard.writeText(pageLink.href);
-    copyButton.textContent = "Copied";
-  } catch {
-    copyButton.textContent = "Couldn't copy";
+    showAddAddress((await api<{ token: string }>("/add-address/replace", { method: "POST" })).token);
+    setStatus("New address ready. The old one no longer works.");
+  } catch (err) {
+    handleError(err);
   }
-  setTimeout(() => (copyButton.textContent = "Copy link"), 2000);
 });
 
 // ---------- Start ----------
 
 try {
-  const [me, all] = await Promise.all([api<Me>("/me"), api<Link[]>("/links")]);
+  const [me, all, { token }] = await Promise.all([
+    api<Me>("/me"),
+    api<Link[]>("/links"),
+    api<{ token: string }>("/add-address"),
+  ]);
+  showAddAddress(token);
   document.getElementById("username")!.textContent = me.username;
   pageLink.href = `/${me.slug}/`;
   pageLink.textContent = `${location.host}/${me.slug}/`;

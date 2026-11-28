@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
+import { ADD_TOKEN, addAddressRoutes, addRoutes, userByAddToken } from "./add.ts";
 import { authRoutes, currentUser } from "./auth.ts";
 import { config } from "./config.ts";
 import { connect, disconnect, links, screenshots, users } from "./db.ts";
 import { linkRoutes, recordOf } from "./links.ts";
+import { startQueue, stopQueue } from "./queue.ts";
 import { SLUG } from "./slug.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -71,6 +73,8 @@ api.use((_req, res, next) => {
 });
 api.use(authRoutes);
 api.use("/links", linkRoutes);
+api.use("/add-address", addAddressRoutes);
+api.use("/add", addRoutes);
 api.use((_req, res) => {
   res.status(404).json({ error: "Not found." });
 });
@@ -142,6 +146,15 @@ app.get("/manage", async (req, res) => {
   await sendPage(req, res, "manage.html");
 });
 
+// The secret "add a link" page. Unknown tokens get a plain 404, like any other address.
+app.get("/add/:token", async (req, res, next) => {
+  const token = String(req.params.token);
+  if (!ADD_TOKEN.test(token) || !(await userByAddToken(token))) return next();
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex");
+  await sendPage(req, res, "add.html");
+});
+
 // Matches both /<slug> and /<slug>/; the page needs the trailing slash.
 app.get("/:slug", async (req, res, next) => {
   if (!SLUG.test(req.params.slug)) return next();
@@ -163,12 +176,14 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 // ---------- Start ----------
 
 await connect();
+startQueue();
 const server = app.listen(config.port, () => {
   console.log(`serendipity server on http://localhost:${config.port}${config.production ? "" : " (development)"}`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
+    stopQueue();
     server.close();
     disconnect().finally(() => process.exit(0));
   });

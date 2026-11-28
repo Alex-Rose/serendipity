@@ -9,6 +9,8 @@ export interface User {
   passwordHash: string;
   /** The three-word address of the user's page, e.g. "amber-orbit-tulip". Unique. */
   slug: string;
+  /** Secret token in the user's "add a link" address, /add/<token>. Unique; created on first use. */
+  addToken?: string;
   createdAt: Date;
 }
 
@@ -35,6 +37,13 @@ export interface Link {
   /** Small JPEG thumbnail as a data URI, or "". */
   screenshot: string;
   metadata: Record<string, string>;
+  /**
+   * Set while the link waits for the background capture (see queue.ts):
+   * "queued", then "running" from captureStartedAt. Absent once captured, or
+   * if the capture failed (the link then keeps just its URL).
+   */
+  captureStatus?: "queued" | "running";
+  captureStartedAt?: Date;
 }
 
 const client = new MongoClient(config.mongoUri);
@@ -47,9 +56,11 @@ export async function connect(): Promise<void> {
   await Promise.all([
     users().createIndex({ username: 1 }, { unique: true }),
     users().createIndex({ slug: 1 }, { unique: true }),
+    users().createIndex({ addToken: 1 }, { unique: true, sparse: true }),
     sessions().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     links().createIndex({ userId: 1, urlKey: 1 }, { unique: true }),
     links().createIndex({ userId: 1, dateAdded: -1 }),
+    links().createIndex({ captureStatus: 1, dateAdded: 1 }, { sparse: true }),
     db.collection("screenshots.files").createIndex({ filename: 1, "metadata.userId": 1 }),
   ]);
 }

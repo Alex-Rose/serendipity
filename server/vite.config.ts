@@ -23,6 +23,7 @@ export default defineConfig({
         main: path.join(root, "index.html"),
         manage: path.join(root, "manage.html"),
         dashboard: path.join(root, "dashboard.html"),
+        add: path.join(root, "add.html"),
       },
     },
   },
