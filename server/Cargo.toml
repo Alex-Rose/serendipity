@@ -12,12 +12,15 @@ default = ["preview"]
 # Rich link previews (title, description, category, screenshots) through a
 # headless Chromium. Build with --no-default-features to leave all of it out;
 # in a build that has it, SERENDIPITY_CAPTURE=off turns it off.
-preview = ["dep:chromiumoxide", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tempfile"]
+preview = ["dep:chromiumoxide", "dep:http-body-util", "hyper/client", "dep:tempfile"]
 
 [dependencies]
 # Web
-axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 axum-extra = { version = "0.12", default-features = false, features = ["cookie"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server-graceful", "service", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["fs", "set-header"] }
 # Async runtime
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs"] }
@@ -46,14 +49,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Only for the "preview" feature
 chromiumoxide = { version = "0.9", default-features = false, optional = true }
-hyper = { version = "1", features = ["client", "http1", "server"], optional = true }
-hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 http-body-util = { version = "0.1", optional = true }
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1"
-tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 lto = "thin"

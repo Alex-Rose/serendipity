@@ -39,9 +39,9 @@ impl LoadTracker {
         }
     }
 
-    /// The browser has got a document to show.
-    pub fn has_started(&self) -> bool {
-        self.current.is_some()
+    /// Whether this is the document on screen, rather than one that was asked for.
+    pub fn is_showing(&self, loader: &str) -> bool {
+        self.current.as_deref() == Some(loader)
     }
 
     /// The page and everything it refers to has loaded.
@@ -69,8 +69,8 @@ mod tests {
 
     #[test]
     fn waits_for_load_then_quiet() {
-        assert!(!after(&[]).has_started());
-        assert!(after(&[("a", "init")]).has_started());
+        assert!(!after(&[]).is_showing("a"));
+        assert!(after(&[("a", "init")]).is_showing("a"));
         assert!(!after(&[("a", "init"), ("a", "DOMContentLoaded")]).is_loaded());
         let loaded = after(&[("a", "init"), ("a", "load")]);
         assert!(loaded.is_loaded() && !loaded.is_settled());
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn ignores_the_blank_page() {
         let tracker = after(&[("blank", "load"), ("blank", "networkIdle")]);
-        assert!(!tracker.is_loaded() && !tracker.has_started());
+        assert!(!tracker.is_loaded() && !tracker.is_showing("blank"));
     }
 
     #[test]

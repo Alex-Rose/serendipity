@@ -3,6 +3,8 @@
 //! Stored as `scrypt$N$r$p$salt$hash` (base64url), so the parameters can
 //! change later without breaking existing accounts.
 
+use std::sync::Arc;
+
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as BASE64};
 use scrypt::{Params, scrypt};
 use subtle::ConstantTimeEq;
@@ -51,7 +53,7 @@ fn try_verify(password: &str, stored: &str) -> Option<bool> {
 /// request it would stall every other request on that thread, so it goes to
 /// tokio's blocking pool, at most one per CPU core at a time.
 pub struct PasswordHasher {
-    slots: Semaphore,
+    slots: Arc<Semaphore>,
     /// Checked when the user doesn't exist, so a login takes the same time
     /// either way and doesn't reveal which usernames are taken.
     decoy: String,
@@ -60,7 +62,7 @@ pub struct PasswordHasher {
 impl PasswordHasher {
     pub fn new() -> Self {
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-        Self { slots: Semaphore::new(cores), decoy: hash(&super::token::generate::<16>()) }
+        Self { slots: Arc::new(Semaphore::new(cores)), decoy: hash(&super::token::generate::<16>()) }
     }
 
     pub async fn hash(&self, password: String) -> anyhow::Result<String> {
@@ -76,7 +78,13 @@ impl PasswordHasher {
     }
 
     async fn run<T: Send + 'static>(&self, work: impl FnOnce() -> T + Send + 'static) -> anyhow::Result<T> {
-        let _slot = self.slots.acquire().await?;
+        let slot = self.slots.clone().acquire_owned().await?;
+        let work = move || {
+            // Held by the work, not the request: if the browser disconnects,
+            // the work still runs to its end, and has to count until then.
+            let _slot = slot;
+            work()
+        };
         Ok(tokio::task::spawn_blocking(work).await?)
     }
 }
@@ -115,6 +123,25 @@ mod tests {
         {
             assert!(!verify("", bad), "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn abandoned_work_keeps_its_slot() {
+        let hasher = PasswordHasher::new();
+        let all = hasher.slots.available_permits();
+        let (started, has_started) = tokio::sync::oneshot::channel();
+        let (finish, may_finish) = std::sync::mpsc::channel::<()>();
+        let request = hasher.run(move || {
+            started.send(()).unwrap();
+            _ = may_finish.recv();
+        });
+        tokio::select! {
+            _ = request => panic!("can't be done yet"),
+            _ = has_started => {} // Drops the request.
+        }
+        assert_eq!(hasher.slots.available_permits(), all - 1);
+        finish.send(()).unwrap();
+        _ = hasher.slots.acquire_many(all as u32).await.unwrap();
     }
 
     #[tokio::test]

@@ -4,7 +4,10 @@
 //! headers, but anyone can send those, so they only count when they come from
 //! a proxy the host said to trust (`TRUST_PROXY`).
 
-use std::{net::IpAddr, str::FromStr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    str::FromStr,
+};
 
 use ipnet::IpNet;
 
@@ -74,13 +77,20 @@ impl TrustProxy {
             if !self.trusts(current, hop) {
                 break;
             }
-            match entry.trim().parse::<IpAddr>() {
-                Ok(address) => current = address.to_canonical(),
-                Err(_) => break,
+            match parse_address(entry.trim()) {
+                Some(address) => current = address.to_canonical(),
+                None => break,
             }
         }
         current
     }
+}
+
+/// Reads an address that may come with a port, as some proxies write it:
+/// `1.2.3.4`, `1.2.3.4:5678`, `::1`, `[::1]` or `[::1]:5678`.
+fn parse_address(entry: &str) -> Option<IpAddr> {
+    let bare = entry.strip_prefix('[').and_then(|entry| entry.strip_suffix(']')).unwrap_or(entry);
+    bare.parse().ok().or_else(|| entry.parse::<SocketAddr>().ok().map(|address| address.ip()))
 }
 
 /// The first value of a comma-separated forwarded header.
@@ -112,6 +122,17 @@ mod tests {
         assert_eq!(client("1", "10.0.0.1", "6.6.6.6, 1.2.3.4"), "1.2.3.4");
         assert_eq!(client("2", "10.0.0.1", "1.2.3.4, 10.0.0.2"), "1.2.3.4");
         assert_eq!(client("true", "10.0.0.1", "1.2.3.4, 5.6.7.8"), "1.2.3.4");
+    }
+
+    #[test]
+    fn accepts_ports() {
+        for (entry, ip) in
+            [("1.2.3.4:5678", "1.2.3.4"), ("[2001:db8::1]:5678", "2001:db8::1"), ("[2001:db8::1]", "2001:db8::1")]
+        {
+            assert_eq!(client("loopback", "127.0.0.1", entry), ip);
+        }
+        assert_eq!(client("loopback", "127.0.0.1", "2001:db8::1"), "2001:db8::1");
+        assert_eq!(client("loopback", "127.0.0.1", "1.2.3.4:x"), "127.0.0.1");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-// Runs inside the captured page. Returns text, so that nothing the page did to
-// its own objects matters beyond this point; page_data.rs reads it.
+// Runs in the captured page, but in a world of its own (see visit.rs).
+// page_data.rs reads the result.
 (() => {
   const content = (selector) => document.querySelector(selector)?.getAttribute("content") ?? null;
   const jsonLd = [];

@@ -1,7 +1,6 @@
 use std::{
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr},
     sync::Arc,
-    time::Duration,
 };
 
 use anyhow::Context;
@@ -19,9 +18,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
-
-/// How long requests get to finish when the server stops.
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -45,16 +41,7 @@ async fn main() -> anyhow::Result<()> {
         let stopping = stopping.clone();
         async move { stopping.run_until_cancelled(links.run_queue()).await }
     });
-    let service = http::router(app).into_make_service_with_connect_info::<SocketAddr>();
-    let server = axum::serve(listener, service).with_graceful_shutdown(stopping.clone().cancelled_owned());
-    let deadline = async {
-        stopping.cancelled().await;
-        tokio::time::sleep(SHUTDOWN_GRACE).await;
-    };
-    tokio::select! {
-        result = async { server.await } => result?,
-        () = deadline => tracing::warn!("Some requests didn't finish in time"),
-    }
+    http::serve(listener, http::router(app), stopping).await;
 
     _ = queue.await;
     if let Some(previewer) = previewer {

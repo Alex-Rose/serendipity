@@ -11,7 +11,7 @@
 //! directly: a request to 127.0.0.1 goes through the proxy too, and is refused
 //! as private.
 
-use std::{convert::Infallible, net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, combinators::BoxBody};
@@ -62,7 +62,12 @@ async fn serve(stream: TcpStream, guard: AddressGuard) {
             Method::CONNECT => tunnel(request, guard).await,
             _ => forward(request, guard).await,
         };
-        Ok::<_, Infallible>(response.unwrap_or_else(refuse))
+        match response {
+            // Chromium would show an error answer as if it were the page.
+            // Hanging up tells it that there's no page.
+            Err(StatusCode::BAD_GATEWAY) => Err("the site can't be reached"),
+            response => Ok(response.unwrap_or_else(refuse)),
+        }
     });
     // Errors here are just browsers closing connections.
     _ = server::Builder::new().serve_connection(TokioIo::new(stream), service).with_upgrades().await;
@@ -214,6 +219,14 @@ mod tests {
         let length = stream.read(&mut answer).await.unwrap();
         assert!(answer[..length].ends_with(b"hello"));
         assert_eq!(received.await.unwrap(), "anything at all");
+    }
+
+    #[tokio::test]
+    async fn hangs_up_when_a_site_is_down() {
+        // Port 9 is hardly ever in use.
+        for request in ["GET http://127.0.0.1:9/ HTTP/1.1", "CONNECT 127.0.0.1:9 HTTP/1.1"] {
+            assert_eq!(through_proxy(true, format!("{request}\r\nHost: x\r\n\r\n")).await, "");
+        }
     }
 
     #[tokio::test]

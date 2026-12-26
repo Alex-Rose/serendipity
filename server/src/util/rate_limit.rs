@@ -1,9 +1,9 @@
-//! A small in-memory, per-IP fixed-window rate limiter. It's per process: run
+//! A small in-memory, per-client fixed-window rate limiter. It's per process: run
 //! several instances and each keeps its own counts.
 
 use std::{
     collections::HashMap,
-    net::IpAddr,
+    net::{IpAddr, Ipv6Addr},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -45,12 +45,22 @@ impl RateLimiter {
             state.next_sweep = now + self.window;
         }
         let fresh = || Window { count: 0, resets_at: now + self.window };
-        let window = state.windows.entry(ip).or_insert_with(fresh);
+        let window = state.windows.entry(client_of(ip)).or_insert_with(fresh);
         if window.resets_at <= now {
             *window = fresh();
         }
         window.count = window.count.saturating_add(1);
         if window.count > self.max { Err(window.resets_at - now) } else { Ok(()) }
+    }
+}
+
+/// What counts as one client. An IPv6 connection comes with at least a whole
+/// /64 network to pick addresses from, so all of those are the same client.
+fn client_of(ip: IpAddr) -> IpAddr {
+    const NETWORK: u128 = !0 << 64;
+    match ip {
+        IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() & NETWORK).into(),
+        v4 => v4,
     }
 }
 
@@ -71,6 +81,16 @@ mod tests {
         assert_eq!(limiter.hit_at(A, start + MINUTE / 2), Err(MINUTE / 2));
         assert!(limiter.hit_at(B, start).is_ok());
         assert!(limiter.hit_at(A, start + MINUTE).is_ok());
+    }
+
+    #[test]
+    fn an_ipv6_network_is_one_client() {
+        let limiter = RateLimiter::new(1, MINUTE);
+        let now = Instant::now();
+        let hit = |ip: &str| limiter.hit_at(ip.parse().unwrap(), now).is_ok();
+        assert!(hit("2001:db8:0:1::1"));
+        assert!(!hit("2001:db8:0:1:ffff::2"));
+        assert!(hit("2001:db8:0:2::1"));
     }
 
     #[test]

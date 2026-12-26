@@ -6,10 +6,12 @@ use std::{
 use bson::{Bson, DateTime, Document, RawDocumentBuf, doc, oid::ObjectId};
 use futures_util::{Stream, TryStreamExt};
 use mongodb::{bson, options::ReturnDocument};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Result, Store, is_duplicate_key, unless_duplicate};
+use super::{Store, is_duplicate_key, unless_duplicate};
+
+type Result<T, E = mongodb::error::Error> = std::result::Result<T, E>;
 
 /// Longer than any capture takes. A claim older than this lost its server.
 const STALE_CLAIM: Duration = Duration::from_secs(10 * 60);
@@ -32,13 +34,28 @@ pub struct Link {
     pub screenshot_name: String,
     /// Small JPEG thumbnail as a data URI, or "".
     pub screenshot: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text_values")]
     pub metadata: BTreeMap<String, String>,
     /// Set while the link waits for its background capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_status: Option<CaptureStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_started_at: Option<DateTime>,
+}
+
+/// The Node.js server could save values as it found them on the page, such as a
+/// list of dates. One odd value mustn't make all of someone's links unreadable:
+/// keep the text there is, and leave the rest out.
+fn text_values<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error> {
+    fn text(value: Bson) -> Option<String> {
+        match value {
+            Bson::String(text) => Some(text),
+            Bson::Array(values) => values.into_iter().find_map(text),
+            _ => None,
+        }
+    }
+    let values = Option::<Document>::deserialize(deserializer)?.unwrap_or_default();
+    Ok(values.into_iter().filter_map(|(name, value)| Some((name, text(value)?))).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,4 +252,32 @@ pub enum ClaimOutcome {
 
 fn still_ours(claimed: &Link) -> Document {
     doc! { "_id": claimed.id, "captureStatus": "running", "captureStartedAt": claimed.capture_started_at }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_metadata_that_isnt_all_text() {
+        let content = LinkContent {
+            url: String::new(),
+            url_key: String::new(),
+            title: String::new(),
+            description: String::new(),
+            category: String::new(),
+            screenshot_name: String::new(),
+            screenshot: String::new(),
+            metadata: BTreeMap::new(),
+        };
+        let mut link = bson::to_document(&Link::new(ObjectId::new(), content)).unwrap();
+        let mut read = |metadata: Bson| {
+            link.insert("metadata", metadata);
+            bson::from_document::<Link>(link.clone()).unwrap().metadata
+        };
+        let odd = doc! { "author": "Ada", "published": ["2024-01-02", "x"], "updated": 5, "other": [{}], "none": null };
+        let expected = [("author", "Ada"), ("published", "2024-01-02")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+        assert_eq!(read(odd.into()), BTreeMap::from(expected));
+        assert!(read(Bson::Null).is_empty());
+    }
 }

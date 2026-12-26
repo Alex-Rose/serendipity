@@ -8,10 +8,12 @@ use chromiumoxide::{
     cdp::{
         browser_protocol::{
             browser::BrowserContextId,
+            emulation::SetTouchEmulationEnabledParams,
             network::{EventLoadingFailed, EventRequestWillBeSent, LoaderId, RequestId, ResourceType},
             page::{
-                CaptureScreenshotFormat, CaptureScreenshotParams, EventJavascriptDialogOpening, EventLifecycleEvent,
-                Frame, FrameId, GetFrameTreeParams, HandleJavaScriptDialogParams, NavigateParams, Viewport,
+                CaptureScreenshotFormat, CaptureScreenshotParams, CreateIsolatedWorldParams,
+                EventJavascriptDialogOpening, EventLifecycleEvent, Frame, FrameId, GetFrameTreeParams,
+                HandleJavaScriptDialogParams, NavigateParams, Viewport,
             },
         },
         js_protocol::runtime::EvaluateParams,
@@ -40,7 +42,7 @@ const SCREENSHOT_WIDTH: u32 = 1280;
 
 pub async fn visit(browser: &RunningBrowser, context: BrowserContextId, url: &Url) -> anyhow::Result<Preview> {
     let page = browser.new_page(context).await?;
-    page.enable_stealth_mode_with_agent(browser.user_agent()).await?;
+    look_like_a_desktop(&page, browser.user_agent()).await?;
     let _dialogs = dismiss_dialogs(&page).await?;
 
     load(&page, url).await?;
@@ -60,6 +62,19 @@ pub async fn visit(browser: &RunningBrowser, context: BrowserContextId, url: &Ur
         thumbnail: screenshot(&page, THUMBNAIL_WIDTH, CaptureScreenshotFormat::Jpeg, 70).await?,
         screenshot: screenshot(&page, SCREENSHOT_WIDTH, CaptureScreenshotFormat::Webp, 80).await?,
     })
+}
+
+/// Makes the page see an ordinary desktop browser.
+///
+/// chromiumoxide has a "stealth mode" for this, but its scripts break pages:
+/// they get in the way of WebGL and of the page's own global variables.
+async fn look_like_a_desktop(page: &Page, user_agent: &str) -> anyhow::Result<()> {
+    page.set_user_agent(user_agent).await?;
+    // chromiumoxide always turns this on.
+    page.execute(SetTouchEmulationEnabledParams::new(false)).await?;
+    // Headless Chromium doesn't have this object, and bot checks look for it.
+    page.evaluate_on_new_document("window.chrome ??= { runtime: {} };").await?;
+    Ok(())
 }
 
 /// Aborts its task when dropped.
@@ -126,8 +141,11 @@ async fn load(page: &Page, url: &Url) -> anyhow::Result<()> {
             };
             match event {
                 Event::Requested(id) => document = Some(id),
-                // Nothing came of it: no such site, or it's a download.
-                Event::Failed(id, error) if !tracker.has_started() && document.as_ref() == Some(&id) => {
+                // No such site, or a download. That can also be where a script
+                // sent the visitor, and Chromium then gives up on the page the
+                // script was on. If it's the page itself that broke off, show
+                // what there is.
+                Event::Failed(id, error) if document.as_ref() == Some(&id) && !tracker.is_showing(id.inner()) => {
                     bail!("{error}")
                 }
                 Event::Failed(..) => {}
@@ -163,8 +181,13 @@ async fn current_url(page: &Page) -> anyhow::Result<Url> {
 }
 
 async fn collect(page: &Page) -> anyhow::Result<PageData> {
-    let collect = EvaluateParams::builder().expression(COLLECT).return_by_value(true).build();
-    let json: String = page.evaluate_expression(collect.map_err(anyhow::Error::msg)?).await?.into_value()?;
+    // An isolated world has the same document, but its own JavaScript built-ins:
+    // whatever the page did to JSON or Array has no effect there.
+    let world = CreateIsolatedWorldParams::new(main_frame(page).await?.id);
+    let mut collect = EvaluateParams::new(COLLECT);
+    collect.context_id = Some(page.execute(world).await?.result.execution_context_id);
+    collect.return_by_value = Some(true);
+    let json: String = page.evaluate_expression(collect).await?.into_value()?;
     Ok(serde_json::from_str(&json)?)
 }
 

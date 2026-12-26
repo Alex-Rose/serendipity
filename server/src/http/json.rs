@@ -1,12 +1,12 @@
 //! JSON bodies, in and out.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json,
     body::Body,
     extract::{FromRequest, Request, rejection::JsonRejection},
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use bson::DateTime;
@@ -16,8 +16,13 @@ use mongodb::bson;
 use serde::{Serialize, de::DeserializeOwned};
 use time::{OffsetDateTime, format_description::BorrowedFormatItem, macros::format_description};
 
+use tokio::time::timeout;
+
 use super::{App, error::json_error};
 use crate::store::Link;
+
+/// How long a body may take to arrive. They're all tiny.
+const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Like [`axum::Json`], but refuses bad input in the API's error format.
 pub struct JsonBody<T>(pub T);
@@ -26,7 +31,10 @@ impl<T: DeserializeOwned> FromRequest<Arc<App>> for JsonBody<T> {
     type Rejection = Response;
 
     async fn from_request(request: Request, app: &Arc<App>) -> Result<Self, Response> {
-        match Json::from_request(request, app).await {
+        let Ok(body) = timeout(BODY_TIMEOUT, Json::from_request(request, app)).await else {
+            return Err(json_error(StatusCode::REQUEST_TIMEOUT, "That took too long to arrive. Please try again."));
+        };
+        match body {
             Ok(Json(body)) => Ok(Self(body)),
             Err(rejection @ JsonRejection::BytesRejection(_)) => {
                 Err(json_error(rejection.status(), "That's more than this address accepts."))

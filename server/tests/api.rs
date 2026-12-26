@@ -355,6 +355,20 @@ async fn pages_are_public_to_whoever_has_the_address() {
 
 #[tokio::test]
 #[ignore = "needs MongoDB"]
+async fn reads_links_with_odd_metadata() {
+    let server = start(true).await;
+    let ada = server.sign_up("ada").await;
+    ada.save("https://1.1.1.1/a").await.expect(201);
+    let links = server.db.collection::<Document>("links");
+    links.update_many(doc! {}, doc! { "$set": { "metadata": { "published": ["2024-01-02"], "x": 1 } } }).await.unwrap();
+    assert_eq!(ada.links().await[0]["metadata"], json!({ "published": "2024-01-02" }));
+    let public = ada.get(&format!("/{}/links.json", ada.slug)).await.expect(200).json();
+    assert_eq!(public["links"].as_array().unwrap().len(), 1);
+    server.clean_up().await;
+}
+
+#[tokio::test]
+#[ignore = "needs MongoDB"]
 async fn site_pages() {
     let server = start(true).await;
     let ada = server.sign_up("ada").await;
@@ -376,7 +390,11 @@ async fn site_pages() {
         stranger.get(path).await.expect(404);
     }
 
+    ada.get("/manage/").await.expect(200);
+    ada.get("/api/me/").await.expect(200);
+
     let add_page = ada.add_path().await.replace("/api", "");
+    stranger.get(&format!("{add_page}/")).await.expect(200);
     assert_eq!(stranger.get(&add_page).await.expect(200).body, b"add");
     server.clean_up().await;
 }

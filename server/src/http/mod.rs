@@ -8,6 +8,7 @@ mod error;
 mod guard;
 mod json;
 mod public;
+mod server;
 mod session;
 mod site;
 
@@ -21,7 +22,7 @@ use axum::{
 };
 use tower_http::set_header::SetResponseHeaderLayer;
 
-pub use self::site::Site;
+pub use self::{server::serve, site::Site};
 use crate::{
     accounts::AccountService,
     config::{Config, CookieSecure},
@@ -74,7 +75,9 @@ pub fn router(app: App) -> Router {
         .nest_service("/assets", app.site.assets())
         .route("/", get(site::landing))
         .route("/manage", get(site::manage))
+        .route("/manage/", get(site::manage))
         .route("/add/{token}", get(site::add))
+        .route("/add/{token}/", get(site::add))
         .route("/{slug}", get(site::dashboard_without_slash))
         .route("/{slug}/", get(site::dashboard))
         .route("/{slug}/links.json", get(public::links))

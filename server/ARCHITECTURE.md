@@ -16,6 +16,7 @@ src/
 │   ├── public.rs    links.json and screenshots
 │   ├── site.rs      the HTML pages and their assets
 │   ├── session.rs   the cookie, and "who is logged in"
+│   ├── server.rs    accepts connections, with time limits
 │   ├── guard.rs     refuses requests made by other sites
 │   └── ...
 ├── accounts.rs      signing up, logging in, add addresses
@@ -86,7 +87,7 @@ standard library is small on purpose: even the async runtime is a crate.
 | [tokio](https://tokio.rs/tokio/tutorial) | Runs async code: event loop, timers, sockets | Node's event loop | Practically everything else is built on it. Unlike Node, it uses all CPU cores. |
 | [axum](https://docs.rs/axum) | Routes and handlers | Express | Made by the tokio team, plain functions, few macros. *Actix Web* is as fast but has its own ecosystem; *Rocket* is friendly but slower to evolve. |
 | [tower-http](https://docs.rs/tower-http) | Middleware: static files, headers | `express.static`, helmet | axum uses *tower*'s middleware, so everything made for tower fits. |
-| [hyper](https://hyper.rs) | HTTP itself | `node:http` | It's underneath axum. Used directly only by the egress proxy, which works at a lower level than axum does. |
+| [hyper](https://hyper.rs) | HTTP itself | `node:http` | It's underneath axum. Used directly by `http/server.rs`, to limit how long clients may take, and by the egress proxy. |
 
 ### Data
 

@@ -72,7 +72,7 @@ To start a throwaway MongoDB for development:
 npm run watch      # rebuilds the pages on changes; reload the browser to see them
 cargo run          # a debug build: quick to compile, and reads the pages from disk each time
 cargo test         # the tests that need nothing else
-cargo test -- --include-ignored   # also those that need MongoDB (TEST_MONGODB, or localhost)
+cargo test -- --include-ignored   # also those that need MongoDB (TEST_MONGODB, or localhost) and Chromium
 cargo clippy --all-targets && cargo fmt
 ```
 
@@ -214,7 +214,8 @@ the sign-up and login endpoints set.
   can't be guessed. It can't show, edit or remove links, though trying to add
   one tells you whether it's already on the page. Adds stay within the
   per-page limits above, and their captures go through the slow queue.
-- Sign-up and login are rate-limited per IP address, and a login takes the
+- Sign-up and login are rate-limited per IP address (per /64 network for
+  IPv6), and a login takes the
   same time whether or not the username exists.
 - Changes are only accepted as JSON from the site's own origin, which a
   cross-site form can't send.

@@ -21,8 +21,12 @@ export async function api<T = unknown>(path: string, { method = "GET", body }: {
     throw new ApiError(0, "Couldn't reach the server. Check your connection and try again.");
   }
   if (response.status === 204) return undefined as T;
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new ApiError(response.status, data.error ?? "Something went wrong. Please try again.");
+  // Undefined if it isn't JSON, or was cut off: the server sends lists as it
+  // reads them, so it can still fail after an "OK".
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok || data === undefined) {
+    throw new ApiError(response.status, data?.error ?? "Something went wrong. Please try again.");
+  }
   return data as T;
 }
 

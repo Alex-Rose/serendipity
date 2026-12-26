@@ -58,13 +58,8 @@ impl FromRequestParts<Arc<App>> for Client {
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, Self::Rejection> {
         let peer = ConnectInfo::<SocketAddr>::from_request_parts(parts, app).await;
-        let ConnectInfo(peer) = peer.expect("served with into_make_service_with_connect_info");
-        // HTTP/2 has no Host header: the host is part of the address.
-        let mut client = Self::new(peer.ip(), &parts.headers, &app.trust_proxy);
-        if client.host.is_empty() {
-            client.host = parts.uri.authority().map(ToString::to_string).unwrap_or_default();
-        }
-        Ok(client)
+        let ConnectInfo(peer) = peer.expect("http::serve adds it");
+        Ok(Self::new(peer.ip(), &parts.headers, &app.trust_proxy))
     }
 }
 

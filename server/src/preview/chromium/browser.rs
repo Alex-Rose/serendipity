@@ -20,7 +20,7 @@ use anyhow::{Context, anyhow};
 use chromiumoxide::{
     Browser, BrowserConfig, Page,
     cdp::browser_protocol::{
-        browser::BrowserContextId,
+        browser::{BrowserContextId, SetDownloadBehaviorBehavior, SetDownloadBehaviorParams},
         target::{CreateBrowserContextParams, CreateTargetParams},
     },
     handler::viewport::Viewport,
@@ -133,7 +133,7 @@ struct Process {
 impl RunningBrowser {
     async fn launch(chromium: &PathBuf, sandbox: bool, proxy: SocketAddr) -> anyhow::Result<Self> {
         let profile = tempfile::Builder::new().prefix("serendipity-chromium-").tempdir()?;
-        let viewport = Viewport { width: WIDTH, height: HEIGHT, ..Default::default() };
+        let viewport = Viewport { width: WIDTH, height: HEIGHT, is_landscape: true, ..Default::default() };
         let mut config = BrowserConfig::builder()
             .chrome_executable(chromium)
             .user_data_dir(profile.path())
@@ -141,6 +141,8 @@ impl RunningBrowser {
             .viewport(viewport)
             .request_timeout(COMMAND_TIMEOUT)
             .respect_https_errors()
+            // Chrome may try https:// first, which can be a different page.
+            .disable_https_first()
             .arg(("disable-blink-features", "AutomationControlled"))
             // Everything goes through the proxy, localhost included (which
             // Chromium otherwise connects to directly), and WebRTC may not
@@ -194,7 +196,12 @@ impl RunningBrowser {
 
     pub async fn new_context(&self) -> anyhow::Result<BrowserContextId> {
         let context = self.browser().create_browser_context(CreateBrowserContextParams::default()).await;
-        self.note_health(context).context("opening a browser context")
+        let context = self.note_health(context).context("opening a browser context")?;
+        // Pages must not be able to put files on the server's disk.
+        let mut downloads = SetDownloadBehaviorParams::new(SetDownloadBehaviorBehavior::Deny);
+        downloads.browser_context_id = Some(context.clone());
+        self.note_health(self.browser().execute(downloads).await).context("turning off downloads")?;
+        Ok(context)
     }
 
     pub async fn new_page(&self, context: BrowserContextId) -> anyhow::Result<Page> {
