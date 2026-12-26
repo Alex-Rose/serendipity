@@ -19,6 +19,11 @@ grep -q 'mise/shims' ~/.bashrc || echo 'export PATH="$HOME/.local/bin:$HOME/.loc
 # Web
 (cd web && npm install)
 
-# Server: depends on the built extractor (file:../extractor), so build that first.
-(cd extractor && npm run build)
-(cd server && npm install)
+# Server: the pages, then the Rust packages. Its link previews use the
+# Chromium that the extractor just installed.
+(cd server && npm install && npm run build && cargo fetch)
+chromium=$(find ~/.cache/ms-playwright -name chrome-headless-shell -type f | head -n 1)
+grep -q SERENDIPITY_CHROMIUM ~/.bashrc || cat >> ~/.bashrc <<EOF
+export SERENDIPITY_CHROMIUM="$chromium"
+export SERENDIPITY_CHROMIUM_SANDBOX=off
+EOF

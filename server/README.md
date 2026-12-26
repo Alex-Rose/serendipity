@@ -7,17 +7,20 @@ and remove links from the browser. Data lives in MongoDB.
 The static site in [`../web`](../web) keeps working on its own: it needs no
 server or database, and dashboards are managed from the command line. Both
 versions show the same page, because this server reuses the static site's
-page, cards and styles, and the [extractor](../extractor) that captures links.
+page, cards and styles.
+
+The server is written in Rust. [ARCHITECTURE.md](ARCHITECTURE.md) is a guided
+tour of the code and the packages it uses, for people new to Rust web servers.
 
 ## How it works
 
 - **Sign up** (`/`): username and password, no email. Signing up creates the
   page at a three-word address (e.g. `/amber-orbit-tulip/`) and logs you in.
-- **Manage** (`/manage`): paste a link to save it. The server opens it in a
-  headless Chromium and saves its title, description, category and a
-  screenshot. If the page can't be loaded, the link is saved anyway and you
-  can give it a title yourself. Each link can be edited (title, description)
-  or removed.
+- **Manage** (`/manage`): paste a link to save it. With [link
+  previews](#link-previews) on, the server also saves its title, description,
+  category and a screenshot. If the page can't be loaded, the link is saved
+  anyway and you can give it a title yourself. Each link can be edited (title,
+  description) or removed.
 - **Add from anywhere** (`/add/<token>`): a secret address, shown on the
   manage page, that opens a page for saving a link without logging in (on
   your phone, say). The link is saved straight away and its preview is
@@ -42,50 +45,80 @@ docker compose -f server/compose.yaml up --build
 ```
 
 Then open <http://localhost:3000>. This runs the server and MongoDB 7, with
-data in the `mongo-data` volume. The image includes Chromium for capturing
-links. Set `PORT=8080` (or any other port) in front of the command to use a
-different port.
+data in the `mongo-data` volume. The image includes Chromium for link
+previews; see below for one without. Set `PORT=8080` (or any other port) in
+front of the command to use a different port.
 
 ### Without Docker
 
-You need Node.js 22.18 or newer, which runs the TypeScript directly, and a
-MongoDB server.
+You need [Rust](https://rustup.rs), Node.js 22 or newer (only to build the
+pages), a MongoDB server and, for link previews, Chromium or Chrome.
 
 ```sh
-(cd extractor && npm install && npm run build)   # also downloads Chromium
 cd server
-npm install
-npm run dev        # http://localhost:3000, reloads on changes
+npm install && npm run build   # the pages, into dist/
+cargo run --release            # http://localhost:3000
 ```
 
-`npm run dev` serves the pages through Vite. For production:
-
-```sh
-npm run build      # type-check and build the pages into dist/
-npm start          # NODE_ENV=production, serves dist/
-```
+To deploy it elsewhere, all you need is `target/release/serendipity-server`
+and the `dist/` folder next to where it's started (or `SERENDIPITY_SITE_DIR`).
 
 To start a throwaway MongoDB for development:
 `docker run -d --rm -p 127.0.0.1:27017:27017 mongo:7`.
+
+### Developing
+
+```sh
+npm run watch      # rebuilds the pages on changes; reload the browser to see them
+cargo run          # a debug build: quick to compile, and reads the pages from disk each time
+cargo test         # the tests that need nothing else
+cargo test -- --include-ignored   # also those that need MongoDB (TEST_MONGODB, or localhost)
+cargo clippy --all-targets && cargo fmt
+```
+
+## Link previews
+
+Previews (title, description, category and screenshots) are optional. They're
+the only part that needs Chromium, a few hundred MB of memory, and to open
+other people's websites from your server. Without them, links are saved with
+just their URL and people add titles themselves. There are two ways to turn
+them off:
+
+| | How | What it does |
+| --- | --- | --- |
+| When starting | `SERENDIPITY_CAPTURE=off` | Never starts Chromium. Turn it back on whenever you like. |
+| When building | `cargo build --release --no-default-features`, or `SERENDIPITY_IMAGE=slim docker compose -f server/compose.yaml up --build` | Leaves the code, the packages it needs and Chromium out altogether. |
+
+Links saved while previews are off don't get one later.
 
 ## Configuration
 
 All settings are environment variables:
 
-| Variable                          | Default                                   | What                                                                                                                                  |
-| --------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `MONGODB_URI`                     | `mongodb://localhost:27017/serendipity`   | MongoDB connection string. The database name comes from the URI.                                                                      |
-| `PORT`                            | `3000`                                    | Port to listen on.                                                                                                                    |
-| `NODE_ENV`                        |                                           | `production` serves the built pages from `dist/` and sends a strict Content-Security-Policy. Anything else runs Vite (development).  |
-| `TRUST_PROXY`                     | off                                       | Set behind a reverse proxy, as Express's [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html): `true`, a hop count, or addresses such as `loopback`. Needed for correct client IPs (rate limiting) and HTTPS detection. |
-| `COOKIE_SECURE`                   | `auto`                                    | Whether the session cookie is HTTPS-only. `auto` sets it when the request came over HTTPS; `true` / `false` force it.                |
-| `SERENDIPITY_CAPTURE`             | `on`                                      | `off` skips the headless browser: links are saved with just their URL, and people add titles themselves. It also turns off the background capture queue. |
-| `SERENDIPITY_CAPTURE_CONCURRENCY` | `2`                                       | How many pages are captured at once. Each capture is a Chromium instance, which needs a few hundred MB of memory.                     |
-| `SERENDIPITY_ALLOW_PRIVATE_URLS`  | `off`                                     | Allow links to private network addresses (see Security). Only turn this on for a personal instance.                                   |
+| Variable | Default | What |
+| --- | --- | --- |
+| `MONGODB_URI` | `mongodb://localhost:27017/serendipity` | MongoDB connection string. The database name comes from the URI. |
+| `PORT` | `3000` | Port to listen on. |
+| `SERENDIPITY_SITE_DIR` | `dist` | Where the built pages are. |
+| `TRUST_PROXY` | off | Set behind a reverse proxy: `true` (trust everything), a hop count, or a comma-separated list of addresses, subnets, `loopback`, `linklocal` and `uniquelocal`. Needed for correct client IPs (rate limiting) and HTTPS detection. |
+| `COOKIE_SECURE` | `auto` | Whether the session cookie is HTTPS-only. `auto` sets it when the request came over HTTPS; `on` / `off` force it. |
+| `SERENDIPITY_ALLOW_PRIVATE_URLS` | `off` | Allow links to private network addresses (see Security). Only turn this on for a personal instance. |
+| `RUST_LOG` | `info` | [What to log](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html), e.g. `serendipity_server=debug`. |
+
+Only for link previews:
+
+| Variable | Default | What |
+| --- | --- | --- |
+| `SERENDIPITY_CAPTURE` | `on` | `off` turns link previews off. |
+| `SERENDIPITY_CAPTURE_CONCURRENCY` | `2` | How many pages are captured at once, each needing up to a few hundred MB of memory. |
+| `SERENDIPITY_CHROMIUM` | found automatically | Path to Chromium, Chrome or `chrome-headless-shell`. |
+| `SERENDIPITY_CHROMIUM_SANDBOX` | `on` (`off` in the Docker image) | Chromium's own sandbox. Containers and some Linux distributions don't allow what it needs; Chromium then fails to start. |
+
+A setting the server doesn't understand stops it from starting.
 
 ## Deploying
 
-Run the Docker image, or the Node commands above, next to a MongoDB (your own,
+Run the Docker image, or the program itself, next to a MongoDB (your own,
 or a hosted one such as MongoDB Atlas via `MONGODB_URI`). Put it behind a
 reverse proxy that terminates HTTPS (Caddy, nginx, a cloud load balancer), and
 set `TRUST_PROXY`. For example, with Caddy on the same host:
@@ -113,13 +146,15 @@ kept in memory, per instance.
 | `addReservations`     | Links being added right now, held against their owner's limits until saved (see below). A TTL index removes any left behind after 15 minutes. |
 
 A page's `/<slug>/links.json` has the same format as a static dashboard's
-`links.json`.
+`links.json`. The data is the same as the earlier Node.js version's, so the
+server can take over its database as it is: accounts, sessions and links keep
+working.
 
 Each link can be saved once per person. As in the extractor's `--dashboard`
 mode, two URLs count as the same page if they differ only by `http` vs
 `https`, a leading `www.`, the `#fragment` or a trailing slash; `urlKey` holds
 that normalized form and is unique per user. A URL that redirects to a saved
-link is refused once the page has loaded, before anything is extracted.
+link is refused once the page has loaded.
 Links saved before `urlKey` existed get it when the server starts.
 
 Links added from the add address are saved with `captureStatus: "queued"`.
@@ -188,12 +223,12 @@ the sign-up and login endpoints set.
   link-local and other non-public addresses (cloud metadata endpoints
   included), and the capture browser can't reach them either: every
   connection it makes goes through a small proxy inside the server
-  (`src/egress-proxy.ts`), which resolves each host itself, refuses any with a
+  (`src/preview/chromium/egress_proxy.rs`), which resolves each host itself, refuses any with a
   non-public address, and connects to the exact address it checked. That
   covers redirect hops, subresources, popups, WebSockets and service workers,
   and a DNS answer that changes between the check and the connection. WebRTC
-  is kept from making its own connections. The proxy is off when
-  `SERENDIPITY_ALLOW_PRIVATE_URLS` is on.
+  is kept from making its own connections. With
+  `SERENDIPITY_ALLOW_PRIVATE_URLS` on, the proxy lets everything through.
 - Titles and descriptions come from arbitrary web pages and are only ever
-  inserted as text. In production, a Content-Security-Policy allows only the
-  site's own scripts, styles and fonts.
+  inserted as text. A Content-Security-Policy allows only the site's own
+  scripts, styles and fonts.
