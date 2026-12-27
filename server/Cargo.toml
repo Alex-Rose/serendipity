@@ -1,0 +1,68 @@
+[package]
+name = "serendipity-server"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.90"
+description = "serendipity with accounts: people sign up, get a three-word page and manage their links from the browser."
+license = "MIT"
+publish = false
+
+[features]
+default = ["preview"]
+# Rich link previews (title, description, category, screenshots) through a
+# headless Chromium. Build with --no-default-features to leave all of it out;
+# in a build that has it, SERENDIPITY_CAPTURE=off turns it off.
+preview = ["dep:chromiumoxide", "dep:http-body-util", "hyper/client", "dep:tempfile"]
+
+[dependencies]
+# Web
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum-extra = { version = "0.12", default-features = false, features = ["cookie"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server-graceful", "service", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["fs", "set-header"] }
+# Async runtime
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs"] }
+tokio-util = { version = "0.7", features = ["compat", "io", "rt"] }
+futures-util = { version = "0.3", features = ["io"] }
+async-trait = "0.1"
+# Database
+mongodb = "3.11"
+# Data
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["formatting", "macros"] }
+url = "2.5"
+ipnet = "2"
+# Security
+base64 = "0.22"
+rand = "0.10"
+scrypt = { version = "0.12", default-features = false }
+sha2 = "0.11"
+subtle = "2.6"
+# Errors and logging
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Only for the "preview" feature
+chromiumoxide = { version = "0.9", default-features = false, optional = true }
+http-body-util = { version = "0.1", optional = true }
+tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Password hashing is slow on purpose, and unbearably so without optimizations.
+[profile.dev.package]
+scrypt.opt-level = 3
+salsa20.opt-level = 3
+sha2.opt-level = 3
+pbkdf2.opt-level = 3

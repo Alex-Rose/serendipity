@@ -4,6 +4,10 @@
 #
 # then open http://localhost:3000. For a public deployment, put it behind a
 # reverse proxy that terminates HTTPS and set TRUST_PROXY (see server/README.md).
+#
+# To run without link previews, and without a browser in the image:
+#
+#   SERENDIPITY_IMAGE=slim docker compose -f server/compose.yaml up --build
 
 name: serendipity
 
@@ -12,6 +16,7 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
+      target: ${SERENDIPITY_IMAGE:-full}
     ports:
       - "${PORT:-3000}:3000"
     environment:
@@ -22,9 +27,7 @@ services:
       SERENDIPITY_CAPTURE_CONCURRENCY: ${SERENDIPITY_CAPTURE_CONCURRENCY:-2}
     depends_on:
       - mongo
-    # Chromium needs more shared memory than Docker's 64 MB default, and an
-    # init process to reap its child processes.
-    shm_size: 512mb
+    # Chromium needs an init process to reap its child processes.
     init: true
     restart: unless-stopped
 

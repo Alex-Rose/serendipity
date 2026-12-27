@@ -6,10 +6,12 @@
 
   // Claude Code CLI (`claude`), via Anthropic's official dev container feature.
   "features": {
-    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {},
+    // For server/.
+    "ghcr.io/devcontainers/features/rust:1": {}
   },
 
-  // Installs mise + the pinned gitleaks (mise.toml), all three npm projects, and
+  // Installs mise + the pinned gitleaks (mise.toml), the npm projects, and
   // Playwright's Chromium with the system libraries it needs. The extractor's
   // "prepare" script also points git at .githooks/.
   "postCreateCommand": "bash .devcontainer/setup.sh",
@@ -17,7 +19,7 @@
   // The capture feature runs Chromium, which wants some memory.
   "hostRequirements": { "memory": "8gb" },
 
-  // 5173: static site (npm run dev in web/). 3000: server (npm run dev in server/).
+  // 5173: static site (npm run dev in web/). 3000: server (cargo run in server/).
   // MongoDB runs next to the dev container on localhost:27017.
   "forwardPorts": [5173, 3000],
   "portsAttributes": {
@@ -27,7 +29,7 @@
 
   "customizations": {
     "vscode": {
-      "extensions": ["anthropic.claude-code", "dbaeumer.vscode-eslint", "esbenp.prettier-vscode", "mongodb.mongodb-vscode"]
+      "extensions": ["anthropic.claude-code", "dbaeumer.vscode-eslint", "esbenp.prettier-vscode", "mongodb.mongodb-vscode", "rust-lang.rust-analyzer"]
     }
   }
 }

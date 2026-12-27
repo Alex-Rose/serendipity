@@ -28,7 +28,7 @@ There are two ways to run serendipity, and both are maintained:
 
 | | Static site (`web/`) | Server (`server/`) |
 | --- | --- | --- |
-| Hosting | Any static host (GitHub Pages, a web server, blob storage) | A Node.js server (or Docker) and MongoDB |
+| Hosting | Any static host (GitHub Pages, a web server, blob storage) | A Rust server (or Docker) and MongoDB |
 | Adding links | From the command line, with the extractor | From the browser |
 | Accounts | None; you create dashboards yourself | Sign-up with username and password |
 | Best for | Yourself, or a few people you set up | Letting anyone make their own page |
@@ -44,7 +44,7 @@ Planned:
 | ------------- | ------------------------------------------------------------------ |
 | `extractor/`  | CLI that captures a URL as a link record (TypeScript, Playwright). |
 | `web/`        | Static site that displays dashboards (Vite, TypeScript).           |
-| `server/`     | Server version with accounts (Express, MongoDB); reuses `web/` and `extractor/`. |
+| `server/`     | Server version with accounts (Rust, MongoDB); reuses the pages in `web/`. Link previews are optional. |
 | `.githooks/`  | Git hooks shared by the whole repo (secret / PII scanning).        |
 
 ## Dashboards

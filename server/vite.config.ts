@@ -12,9 +12,6 @@ export default defineConfig({
       { find: /^@fontsource-variable\/(.*)$/, replacement: path.join(root, "node_modules/@fontsource-variable/$1") },
     ],
   },
-  server: {
-    fs: { allow: [path.resolve(root, "..")] },
-  },
   build: {
     // Keep fonts etc. as files; the CSP doesn't allow data: fonts.
     assetsInlineLimit: 0,

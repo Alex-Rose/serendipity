@@ -151,7 +151,7 @@ function editItem(link: Link): HTMLLIElement {
 function pendingItem(url: string): HTMLLIElement {
   const item = el("li", "link-item is-pending");
   const body = el("div", "link-body");
-  body.append(el("p", "link-title", domainOf(url)), el("p", "link-meta", "Taking a snapshot of the page…"));
+  body.append(el("p", "link-title", domainOf(url)), el("p", "link-meta", "Saving…"));
   item.append(thumbnail({ url, screenshot: "" }), body);
   return item;
 }
