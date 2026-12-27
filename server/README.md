@@ -220,7 +220,8 @@ the sign-up and login endpoints set.
 
 When the server can't make a preview (a bot check, or previews are off), a
 client on the owner's computer can make one, for example in a visible browser
-where they solve the check, and send it with `PUT /api/links/:id/preview`. Log
+where they solve the check, and send it with `PUT /api/links/:id/preview`. `serendipity-fill`
+(in `extractor/`, see the main README) does this. Log
 in with `POST /api/login` first, and send the session cookie. The links to fill
 in are the ones from `GET /api/links` with an empty `screenshot` and
 `pending: false`.

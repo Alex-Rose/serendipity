@@ -16,11 +16,13 @@
     }
   },
   "bin": {
-    "mdlinks": "./dist/index.js"
+    "mdlinks": "./dist/index.js",
+    "serendipity-fill": "./dist/fill.js"
   },
   "scripts": {
     "build": "tsc",
     "start": "tsx src/index.ts",
+    "fill": "tsc && node dist/fill.js",
     "postinstall": "playwright install chromium",
     "prepare": "git config core.hooksPath .githooks || true"
   },

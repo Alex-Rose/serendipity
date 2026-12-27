@@ -184,6 +184,29 @@ docker compose -f server/compose.yaml up --build   # http://localhost:3000
 See [server/README.md](server/README.md) for running it without Docker,
 configuration and deployment.
 
+### Fill in previews the server couldn't make (extractor)
+
+Some sites show the server a bot check instead of the page, and the link is
+saved without a preview. `serendipity-fill` makes those previews on your own
+computer and uploads them to your page. When a site shows a bot check, a
+browser window opens for you to solve it, and the preview is made once you
+have.
+
+```sh
+cd extractor
+npm install
+npm run fill -- https://links.example.com -u ada          # asks for the password
+npm run fill -- https://links.example.com -u ada --dry-run   # just list the links
+```
+
+It logs in, makes a preview for every link that has none (`--all` for every
+link), uploads each with `PUT /api/links/:id/preview` and logs out. Titles and
+descriptions you typed on the server are kept. The password can also come
+from `SERENDIPITY_PASSWORD`, and the username from `SERENDIPITY_USERNAME`.
+`--visible` opens every page in a window, for bot checks that aren't noticed
+as such; `--no-screenshot` uploads just the thumbnail. See `--help` for the
+rest.
+
 ### Demo on GitHub Pages
 
 The [demo](https://alex-rose.github.io/serendipity/demo/) is the `demo`

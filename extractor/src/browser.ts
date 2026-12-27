@@ -83,6 +83,11 @@ export interface OpenPageOptions {
   interactiveFallback: boolean;
   interactiveTimeoutMs: number;
   /**
+   * Open the page in a visible window from the start, rather than only when a
+   * bot check is detected, for checks that don't look like one. Default false.
+   */
+  visible?: boolean;
+  /**
    * Called for the requests the page makes (navigations and subresources);
    * returning false blocks it. Playwright doesn't call it for redirect hops,
    * WebSockets or service-worker requests: use `proxy` to control those.
@@ -111,13 +116,23 @@ async function guardRequests(page: Page, allowRequest: OpenPageOptions["allowReq
  * re-opens the same URL in a visible window and waits for a human to clear it.
  */
 export async function openResolvedPage(url: string, opts: OpenPageOptions): Promise<LaunchedPage> {
-  let launched = await launchStealthPage(opts.width, opts.height, true, opts.proxy);
+  let launched = await launchStealthPage(opts.width, opts.height, !opts.visible, opts.proxy);
   // Any failure below (navigation error, timeout, unsolved challenge) must
   // close the browser, or it keeps the process alive.
   try {
     await guardRequests(launched.page, opts.allowRequest);
     await navigate(launched.page, url, opts.timeoutMs);
     if (!(await looksLikeChallengePage(launched.page))) return launched;
+
+    if (opts.visible) {
+      // Already in front of someone: wait for them to solve it.
+      console.error("Bot-check detected — solve it in the browser window to continue...");
+      if (!(await waitForChallengeToClear(launched.page, opts.interactiveTimeoutMs))) {
+        throw new Error(`Timed out waiting for the challenge on "${url}" to be solved.`);
+      }
+      console.error("Challenge cleared, continuing...");
+      return launched;
+    }
 
     if (!opts.interactiveFallback) {
       throw new Error(
