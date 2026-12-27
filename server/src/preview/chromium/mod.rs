@@ -3,6 +3,7 @@
 //! - [`browser`]: starts Chromium when it's needed and stops it when it isn't;
 //! - [`egress_proxy`]: the only way out for it, so pages can't reach private addresses;
 //! - [`visit`]: loads one page and collects what a preview needs;
+//! - [`stealth`]: makes the browser look like an ordinary desktop Chrome;
 //! - [`load_tracker`], [`page_data`], [`category`], [`details`]: the parts of
 //!   that which don't need a browser, and are tested without one.
 
@@ -12,6 +13,7 @@ mod details;
 mod egress_proxy;
 mod load_tracker;
 mod page_data;
+mod stealth;
 mod visit;
 
 use std::time::Duration;
@@ -23,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use self::browser::BrowserPool;
-use super::{Preview, Previewer};
+use super::{Preview, Previewer, Wanted};
 use crate::{config::PreviewConfig, util::address_guard::AddressGuard};
 
 /// The longest a capture may take once it's its turn, whatever the page does.
@@ -52,26 +54,28 @@ impl ChromiumPreviewer {
         })
     }
 
-    async fn capture(&self, url: &Url) -> anyhow::Result<Preview> {
+    async fn capture(&self, url: &Url, wanted: Wanted<'_>) -> anyhow::Result<Option<Preview>> {
         let browser = self.browsers.get().await?;
         let context = browser.new_context().await?;
-        let preview = timeout(DEADLINE, visit::visit(&browser, context.clone(), url)).await;
+        let wanted = async |final_url: &Url| {
+            // The proxy already guarantees this; checked again in case it's bypassed somehow.
+            if !self.guard.allows(final_url).await {
+                bail!("the page led to an address that isn't public");
+            }
+            wanted(final_url).await
+        };
+        let preview = timeout(DEADLINE, visit::visit(&browser, context.clone(), url, wanted)).await;
         // Closes the page and any popups, and forgets its cookies and cache.
         browser.dispose_context(context).await;
-        let preview = preview.context("the page took too long")??;
-        // The proxy already guarantees this; checked again in case it's bypassed somehow.
-        if !self.guard.allows(&preview.url).await {
-            bail!("the page led to an address that isn't public");
-        }
-        Ok(preview)
+        preview.context("the page took too long")?
     }
 }
 
 #[async_trait]
 impl Previewer for ChromiumPreviewer {
-    async fn preview(&self, url: &Url) -> anyhow::Result<Preview> {
+    async fn preview(&self, url: &Url, wanted: Wanted<'_>) -> anyhow::Result<Option<Preview>> {
         let _slot = self.slots.acquire().await?;
-        let preview = self.stopping.run_until_cancelled(self.capture(url)).await;
+        let preview = self.stopping.run_until_cancelled(self.capture(url, wanted)).await;
         preview.context("the server is stopping")?
     }
 

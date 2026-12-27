@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use anyhow::Context;
 use base64::{Engine, prelude::BASE64_STANDARD};
 use bson::{DateTime, oid::ObjectId};
+use futures_util::future::BoxFuture;
 use mongodb::bson;
 use tokio::sync::Notify;
 use url::Url;
@@ -160,12 +161,14 @@ impl LinkService {
         link_id: Option<ObjectId>,
     ) -> Option<anyhow::Result<Captured>> {
         let previewer = self.previewer.as_ref()?;
+        // Checked before the page is read, so a duplicate costs no screenshots.
+        let wanted = |final_url: &Url| -> BoxFuture<'_, anyhow::Result<bool>> {
+            let key = web_url::key(final_url);
+            let same_page = key == web_url::key(url);
+            Box::pin(async move { Ok(same_page || !self.store.has_link(user_id, &key, link_id).await?) })
+        };
         let captured = async {
-            let preview = previewer.preview(url).await?;
-            let key = web_url::key(&preview.url);
-            if key != web_url::key(url) && self.store.has_link(user_id, &key, link_id).await? {
-                return Ok(Captured::Duplicate);
-            }
+            let Some(preview) = previewer.preview(url, &wanted).await? else { return Ok(Captured::Duplicate) };
             let name = format!("{}-{}.webp", web_url::file_slug(&preview.url), DateTime::now().timestamp_millis());
             self.store
                 .insert_screenshot(user_id, &name, &preview.screenshot)

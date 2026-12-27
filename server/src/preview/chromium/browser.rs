@@ -21,6 +21,7 @@ use chromiumoxide::{
     Browser, BrowserConfig, Page,
     cdp::browser_protocol::{
         browser::{BrowserContextId, SetDownloadBehaviorBehavior, SetDownloadBehaviorParams},
+        network::SetUserAgentOverrideParams,
         target::{CreateBrowserContextParams, CreateTargetParams},
     },
     handler::viewport::Viewport,
@@ -32,11 +33,40 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 
+use super::stealth;
+
 /// How long an unused browser stays open.
 const IDLE: Duration = Duration::from_secs(60);
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
 /// For any single command to the browser, page loads included.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// chromiumoxide's default arguments, without --disable-default-apps and
+/// --disable-component-extensions-with-background-pages.
+const DEFAULT_ARGS: [(&str, &[&str]); 22] = [
+    ("disable-background-networking", &[]),
+    ("enable-features", &["NetworkService", "NetworkServiceInProcess"]),
+    ("disable-background-timer-throttling", &[]),
+    ("disable-backgrounding-occluded-windows", &[]),
+    ("disable-breakpad", &[]),
+    ("disable-client-side-phishing-detection", &[]),
+    ("disable-dev-shm-usage", &[]),
+    ("disable-features", &["TranslateUI"]),
+    ("disable-hang-monitor", &[]),
+    ("disable-ipc-flooding-protection", &[]),
+    ("disable-popup-blocking", &[]),
+    ("disable-prompt-on-repost", &[]),
+    ("disable-renderer-backgrounding", &[]),
+    ("disable-sync", &[]),
+    ("force-color-profile", &["srgb"]),
+    ("metrics-recording-only", &[]),
+    ("no-first-run", &[]),
+    ("enable-automation", &[]),
+    ("password-store", &["basic"]),
+    ("use-mock-keychain", &[]),
+    ("enable-blink-features", &["IdleDetection"]),
+    ("lang", &["en_US"]),
+];
 
 pub const WIDTH: u32 = 1920;
 pub const HEIGHT: u32 = 1080;
@@ -119,7 +149,8 @@ async fn close_when_idle(current: Weak<Mutex<Option<Slot>>>, browser: Weak<Runni
 pub struct RunningBrowser {
     /// Only None once it's closing.
     process: Option<Process>,
-    user_agent: String,
+    /// What pages are told about the browser (see stealth.rs).
+    user_agent: SetUserAgentOverrideParams,
     /// Cleared when the browser is gone or stops answering.
     healthy: Arc<AtomicBool>,
 }
@@ -141,6 +172,12 @@ impl RunningBrowser {
             .viewport(viewport)
             .request_timeout(COMMAND_TIMEOUT)
             .respect_https_errors()
+            // chromiumoxide's own arguments, but for those that make
+            // Chromium different from an ordinary one (as the stealth
+            // plugin's defaultArgs evasion did). It always adds
+            // --disable-extensions, which chrome-headless-shell ignores.
+            .disable_default_args()
+            .args(DEFAULT_ARGS)
             // Chrome may try https:// first, which can be a different page.
             .disable_https_first()
             .arg(("disable-blink-features", "AutomationControlled"))
@@ -171,9 +208,8 @@ impl RunningBrowser {
         });
 
         let process = Process { browser, profile };
-        // Sites treat "HeadlessChrome" as a bot and show it something else.
         let user_agent = match process.browser.user_agent().await {
-            Ok(user_agent) => user_agent.replace("HeadlessChrome", "Chrome"),
+            Ok(user_agent) => stealth::user_agent_override(&user_agent),
             Err(error) => {
                 process.stop().await;
                 return Err(error).context("talking to Chromium");
@@ -190,7 +226,7 @@ impl RunningBrowser {
         self.healthy.load(Ordering::Relaxed)
     }
 
-    pub fn user_agent(&self) -> &str {
+    pub fn user_agent(&self) -> &SetUserAgentOverrideParams {
         &self.user_agent
     }
 

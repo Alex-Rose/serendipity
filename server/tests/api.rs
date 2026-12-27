@@ -28,7 +28,7 @@ use serendipity_server::{
     config::{Config, CookieSecure},
     http::{App, Site, router},
     links::LinkService,
-    preview::{Preview, Previewer},
+    preview::{Preview, Previewer, Wanted},
     store::Store,
     util::{address_guard::AddressGuard, client_address::TrustProxy, token},
 };
@@ -44,7 +44,7 @@ struct FakePreviewer {
 
 #[async_trait]
 impl Previewer for FakePreviewer {
-    async fn preview(&self, url: &Url) -> anyhow::Result<Preview> {
+    async fn preview(&self, url: &Url, wanted: Wanted<'_>) -> anyhow::Result<Option<Preview>> {
         self.seen.lock().unwrap().push(url.to_string());
         let url = match url.path() {
             "/fail" => anyhow::bail!("no such page"),
@@ -54,7 +54,10 @@ impl Previewer for FakePreviewer {
         if url.path() == "/slow" {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Ok(Preview {
+        if !wanted(&url).await? {
+            return Ok(None);
+        }
+        Ok(Some(Preview {
             title: format!("Title of {}", url.path()),
             description: "$title is not an expression".into(),
             category: "article".into(),
@@ -62,7 +65,7 @@ impl Previewer for FakePreviewer {
             thumbnail: b"jpeg".to_vec(),
             screenshot: vec![7; 300_000],
             url,
-        })
+        }))
     }
 }
 

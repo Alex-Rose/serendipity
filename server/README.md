@@ -112,9 +112,18 @@ Only for link previews:
 | `SERENDIPITY_CAPTURE` | `on` | `off` turns link previews off. |
 | `SERENDIPITY_CAPTURE_CONCURRENCY` | `2` | How many pages are captured at once, each needing up to a few hundred MB of memory. |
 | `SERENDIPITY_CHROMIUM` | found automatically | Path to Chromium, Chrome or `chrome-headless-shell`. |
-| `SERENDIPITY_CHROMIUM_SANDBOX` | `on` (`off` in the Docker image) | Chromium's own sandbox. Containers and some Linux distributions don't allow what it needs; Chromium then fails to start. |
+| `SERENDIPITY_CHROMIUM_SANDBOX` | `on` (`off` in the Docker image) | Chromium's own sandbox. Containers and some Linux distributions don't allow what it needs; Chromium then fails to start (see below). |
 
 A setting the server doesn't understand stops it from starting.
+
+**If every link is saved without a preview,** check the log for `Capture
+failed: starting Chromium`. Chromium only starts with the first capture, so a
+sandbox it can't use doesn't stop the server from starting: every capture
+fails instead, and links are saved with just their URL. This happens in most
+containers and on some Linux distributions (Ubuntu 24.04 and later restrict
+what the sandbox needs). Allow it if you can, or set
+`SERENDIPITY_CHROMIUM_SANDBOX=off`, as the Docker image does. The Node.js
+server always ran Chromium without its sandbox.
 
 ## Deploying
 

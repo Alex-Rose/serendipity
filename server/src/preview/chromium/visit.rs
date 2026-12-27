@@ -9,7 +9,10 @@ use chromiumoxide::{
         browser_protocol::{
             browser::BrowserContextId,
             emulation::SetTouchEmulationEnabledParams,
-            network::{EventLoadingFailed, EventRequestWillBeSent, LoaderId, RequestId, ResourceType},
+            network::{
+                EventLoadingFailed, EventRequestWillBeSent, LoaderId, RequestId, ResourceType,
+                SetUserAgentOverrideParams,
+            },
             page::{
                 CaptureScreenshotFormat, CaptureScreenshotParams, CreateIsolatedWorldParams,
                 EventJavascriptDialogOpening, EventLifecycleEvent, Frame, FrameId, GetFrameTreeParams,
@@ -32,6 +35,7 @@ use super::{
     category, details,
     load_tracker::{LoadTracker, SETTLE},
     page_data::{COLLECT, PageData},
+    stealth,
 };
 use crate::preview::Preview;
 
@@ -40,7 +44,13 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const THUMBNAIL_WIDTH: u32 = 400;
 const SCREENSHOT_WIDTH: u32 = 1280;
 
-pub async fn visit(browser: &RunningBrowser, context: BrowserContextId, url: &Url) -> anyhow::Result<Preview> {
+/// None if `wanted` turned the page down, once it had loaded.
+pub async fn visit(
+    browser: &RunningBrowser,
+    context: BrowserContextId,
+    url: &Url,
+    wanted: impl AsyncFnOnce(&Url) -> anyhow::Result<bool>,
+) -> anyhow::Result<Option<Preview>> {
     let page = browser.new_page(context).await?;
     look_like_a_desktop(&page, browser.user_agent()).await?;
     let _dialogs = dismiss_dialogs(&page).await?;
@@ -52,8 +62,11 @@ pub async fn visit(browser: &RunningBrowser, context: BrowserContextId, url: &Ur
     if data.is_bot_check() {
         bail!("the site showed a bot check");
     }
+    if !wanted(&final_url).await? {
+        return Ok(None);
+    }
     let (category, node) = category::classify(&data.json_ld);
-    Ok(Preview {
+    Ok(Some(Preview {
         url: final_url,
         title: data.title().to_owned(),
         description: data.description().to_owned(),
@@ -61,19 +74,17 @@ pub async fn visit(browser: &RunningBrowser, context: BrowserContextId, url: &Ur
         metadata: details::details(&data, node),
         thumbnail: screenshot(&page, THUMBNAIL_WIDTH, CaptureScreenshotFormat::Jpeg, 70).await?,
         screenshot: screenshot(&page, SCREENSHOT_WIDTH, CaptureScreenshotFormat::Webp, 80).await?,
-    })
+    }))
 }
 
-/// Makes the page see an ordinary desktop browser.
-///
-/// chromiumoxide has a "stealth mode" for this, but its scripts break pages:
-/// they get in the way of WebGL and of the page's own global variables.
-async fn look_like_a_desktop(page: &Page, user_agent: &str) -> anyhow::Result<()> {
-    page.set_user_agent(user_agent).await?;
+/// Makes the page see an ordinary desktop Chrome (see stealth.rs).
+async fn look_like_a_desktop(page: &Page, user_agent: &SetUserAgentOverrideParams) -> anyhow::Result<()> {
+    page.set_user_agent(user_agent.clone()).await?;
     // chromiumoxide always turns this on.
     page.execute(SetTouchEmulationEnabledParams::new(false)).await?;
-    // Headless Chromium doesn't have this object, and bot checks look for it.
-    page.evaluate_on_new_document("window.chrome ??= { runtime: {} };").await?;
+    for script in stealth::SCRIPTS.iter() {
+        page.evaluate_on_new_document(script.as_str()).await?;
+    }
     Ok(())
 }
 

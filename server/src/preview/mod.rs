@@ -13,6 +13,7 @@ mod chromium;
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use url::Url;
 
 use crate::{config::PreviewConfig, util::address_guard::AddressGuard};
@@ -34,10 +35,16 @@ pub struct Preview {
     pub screenshot: Vec<u8>,
 }
 
+/// Called with the page's address once it has loaded (after any redirects),
+/// before anything is read from it or pictured. False stops there: the page
+/// isn't wanted, e.g. because it's saved already.
+pub type Wanted<'a> = &'a (dyn Fn(&Url) -> BoxFuture<'a, anyhow::Result<bool>> + Send + Sync);
+
 /// Something that can make a [`Preview`] of a page.
 #[async_trait]
 pub trait Previewer: Send + Sync {
-    async fn preview(&self, url: &Url) -> anyhow::Result<Preview>;
+    /// None if `wanted` turned the page down.
+    async fn preview(&self, url: &Url, wanted: Wanted<'_>) -> anyhow::Result<Option<Preview>>;
 
     /// Stops and cleans up. Later calls to `preview` fail.
     async fn shutdown(&self) {}

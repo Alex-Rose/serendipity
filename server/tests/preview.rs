@@ -16,7 +16,7 @@ use axum::{
 };
 use serendipity_server::{
     config::PreviewConfig,
-    preview::{self, Preview, Previewer},
+    preview::{self, Preview, Previewer, Wanted},
     util::address_guard::AddressGuard,
 };
 use tokio::{net::TcpListener, time::Instant};
@@ -68,6 +68,9 @@ async fn website() -> String {
     format!("http://{address}")
 }
 
+/// Wants every page.
+const ANY: Wanted<'static> = &|_| Box::pin(async { Ok(true) });
+
 async fn previewer(allow_private: bool) -> Arc<dyn Previewer> {
     let sandbox = std::env::var("SERENDIPITY_CHROMIUM_SANDBOX").map_or(true, |value| value != "off");
     let chromium = std::env::var_os("SERENDIPITY_CHROMIUM").map(Into::into);
@@ -82,7 +85,7 @@ async fn previews() {
     let previewer = previewer(true).await;
     let preview = async |path: &str| -> anyhow::Result<Preview> {
         let start = Instant::now();
-        let preview = previewer.preview(&format!("{site}{path}").parse().unwrap()).await;
+        let preview = previewer.preview(&format!("{site}{path}").parse().unwrap(), ANY).await.map(Option::unwrap);
         println!("{path}: {:?} {:?}", start.elapsed(), preview.as_ref().map(|preview| &preview.title));
         preview
     };
@@ -101,6 +104,14 @@ async fn previews() {
         assert_eq!(preview(path).await.unwrap().url.path(), "/article", "{path}");
     }
 
+    // A page that isn't wanted is turned down once it's loaded, at its final address.
+    let not_article: Wanted = &|url| {
+        let is_article = url.path() == "/article";
+        Box::pin(async move { Ok(!is_article) })
+    };
+    let redirect = format!("{site}/redirect").parse().unwrap();
+    assert!(previewer.preview(&redirect, not_article).await.unwrap().is_none());
+
     // The browser looks normal, and doesn't get in the page's way.
     assert_eq!(title("/device").await, "0,false,landscape-primary,false,object,false,1920");
     assert_eq!(title("/own-globals").await, "Works");
@@ -113,7 +124,7 @@ async fn previews() {
     for path in ["/file", "/leads-to-a-file", "/bot-check"] {
         assert!(preview(path).await.is_err(), "{path}");
     }
-    assert!(previewer.preview(&"http://127.0.0.1:9999/".parse().unwrap()).await.is_err());
+    assert!(previewer.preview(&"http://127.0.0.1:9999/".parse().unwrap(), ANY).await.is_err());
     assert!(start.elapsed() < Duration::from_secs(10));
 
     assert_eq!(title("/saves-files").await, "Saves files");
@@ -130,6 +141,6 @@ async fn previews() {
 async fn cant_reach_private_addresses() {
     let site = website().await;
     let previewer = previewer(false).await;
-    assert!(previewer.preview(&format!("{site}/article").parse().unwrap()).await.is_err());
+    assert!(previewer.preview(&format!("{site}/article").parse().unwrap(), ANY).await.is_err());
     previewer.shutdown().await;
 }

@@ -183,6 +183,12 @@ of starting one each. It starts with the first capture and closes after a
 minute without any. Chromium also scales and compresses the screenshots, so
 there's no image library.
 
+Many sites show headless browsers a bot check instead of the page.
+`preview/chromium/stealth/` makes Chromium look like an ordinary desktop
+Chrome, with the scripts and settings of puppeteer-extra-plugin-stealth, which
+the Node.js server used. `evasions.json` is generated from the plugin; see
+`regenerate.cjs` to update it.
+
 ## Where to start
 
 - **Add an endpoint:** write a function in `http/api/`, add it to `routes()`.
