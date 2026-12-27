@@ -98,6 +98,18 @@ impl Link {
     }
 }
 
+/// A preview made elsewhere (see `links::upload`): everything but the URL.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkPreview {
+    pub title: String,
+    pub description: String,
+    pub category: String,
+    pub metadata: BTreeMap<String, String>,
+    pub screenshot_name: String,
+    /// As a data URI.
+    pub thumbnail: String,
+}
+
 /// Changes a person makes to a link.
 #[derive(Debug, Default)]
 pub struct LinkEdit {
@@ -155,6 +167,31 @@ impl Store {
         unless_duplicate(self.links.insert_one(link).await)
     }
 
+    pub async fn link(&self, user_id: ObjectId, id: ObjectId) -> Result<Option<Link>> {
+        self.links.find_one(doc! { "_id": id, "userId": user_id }).await
+    }
+
+    /// Fills in a link's preview, keeping a title or description its owner
+    /// typed, and ends any capture it was waiting for. Returns the link as it
+    /// was before, or None if it's gone.
+    pub async fn set_preview(&self, user_id: ObjectId, id: ObjectId, preview: &LinkPreview) -> Result<Option<Link>> {
+        let update = vec![
+            doc! { "$set": {
+                "title": unless_edited("title", &preview.title),
+                "description": unless_edited("description", &preview.description),
+                "category": { "$literal": &preview.category },
+                "screenshotName": { "$literal": &preview.screenshot_name },
+                "screenshot": { "$literal": &preview.thumbnail },
+                "metadata": { "$literal": text_document(&preview.metadata) },
+            } },
+            doc! { "$unset": ["captureStatus", "captureStartedAt"] },
+        ];
+        self.links
+            .find_one_and_update(doc! { "_id": id, "userId": user_id }, update)
+            .return_document(ReturnDocument::Before)
+            .await
+    }
+
     pub async fn edit_link(&self, user_id: ObjectId, id: ObjectId, edit: LinkEdit) -> Result<Option<Link>> {
         let mut changes = Document::new();
         if let Some(title) = edit.title {
@@ -195,12 +232,7 @@ impl Store {
     /// Fills in a claimed link, keeping a title or description its owner typed
     /// in the meantime.
     pub async fn finish_claim(&self, claimed: &Link, content: &LinkContent) -> Result<ClaimOutcome> {
-        // $literal: page content must never be read as an expression.
-        let unless_edited = |field: &str, value: &str| {
-            let current = format!("${field}");
-            doc! { "$cond": [{ "$eq": [&current, ""] }, { "$literal": value }, &current] }
-        };
-        let metadata: Document = content.metadata.iter().map(|(k, v)| (k.clone(), Bson::from(v))).collect();
+        let metadata = text_document(&content.metadata);
         let update = vec![
             doc! { "$set": {
                 "url": { "$literal": &content.url },
@@ -239,6 +271,18 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// For an update pipeline: `value`, unless the field already has some text,
+/// which its owner typed. `$literal`: page content must never be read as an
+/// expression.
+fn unless_edited(field: &str, value: &str) -> Document {
+    let current = format!("${field}");
+    doc! { "$cond": [{ "$eq": [&current, ""] }, { "$literal": value }, &current] }
+}
+
+fn text_document(values: &BTreeMap<String, String>) -> Document {
+    values.iter().map(|(name, value)| (name.clone(), Bson::from(value))).collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]

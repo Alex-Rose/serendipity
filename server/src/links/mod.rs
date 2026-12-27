@@ -2,6 +2,7 @@
 
 mod limits;
 mod queue;
+mod upload;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -13,6 +14,7 @@ use mongodb::bson;
 use tokio::sync::Notify;
 use url::Url;
 
+pub use self::upload::{SCREENSHOT_MAX, Upload};
 use crate::{
     error::{Error, Result},
     preview::{Preview, Previewer},

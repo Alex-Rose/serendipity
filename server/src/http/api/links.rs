@@ -6,14 +6,19 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::http::{
-    AppState,
-    detached::detached,
-    error::Result,
-    json::{JsonBody, OwnedLink, stream_array},
-    session::CurrentUser,
+use crate::{
+    http::{
+        AppState,
+        detached::detached,
+        error::Result,
+        json::{JsonBody, OwnedLink, stream_array},
+        session::CurrentUser,
+    },
+    links::Upload,
 };
 
 #[derive(Deserialize)]
@@ -26,6 +31,21 @@ pub struct NewLink {
 pub struct Edit {
     title: Option<String>,
     description: Option<String>,
+}
+
+/// A preview made elsewhere: a link record's fields, plus the screenshot file
+/// (see `links::upload`).
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct PreviewUpload {
+    title: String,
+    description: String,
+    category: String,
+    metadata: BTreeMap<String, String>,
+    /// `data:image/jpeg;base64,...`, as a link record's `screenshot`.
+    thumbnail: String,
+    /// The full-size screenshot file, base64-encoded.
+    screenshot: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +79,25 @@ pub async fn edit(
     JsonBody(body): JsonBody<Edit>,
 ) -> Result<Response> {
     let link = app.links.edit(user.id, &id, body.title.as_deref(), body.description.as_deref()).await?;
+    Ok(Json(OwnedLink::new(&link, app.links.previews_on())).into_response())
+}
+
+pub async fn upload_preview(
+    State(app): AppState,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    JsonBody(body): JsonBody<PreviewUpload>,
+) -> Result<Response> {
+    let upload = Upload {
+        title: body.title,
+        description: body.description,
+        category: body.category,
+        metadata: body.metadata,
+        thumbnail: body.thumbnail,
+        screenshot: body.screenshot,
+    };
+    let links = app.links.clone();
+    let link = detached(async move { links.upload_preview(user.id, &id, upload).await }).await?;
     Ok(Json(OwnedLink::new(&link, app.links.previews_on())).into_response())
 }
 

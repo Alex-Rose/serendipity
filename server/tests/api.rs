@@ -18,6 +18,7 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{HeaderMap, Method, Request, StatusCode},
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use http_body_util::BodyExt;
 use mongodb::{
     Client,
@@ -460,6 +461,76 @@ async fn works_without_previews() {
     links.update_many(doc! {}, doc! { "$set": { "captureStatus": "queued" } }).await.unwrap();
     assert!(ada.links().await.iter().all(|link| link["pending"] == false));
     tokio::time::timeout(Duration::from_secs(1), server.links.run_queue()).await.expect("no queue to run");
+    server.clean_up().await;
+}
+
+#[tokio::test]
+#[ignore = "needs MongoDB"]
+async fn takes_previews_made_elsewhere() {
+    // Previews are off here: a local client can still fill them in.
+    let server = start(false).await;
+    let ada = server.sign_up("ada").await;
+    let bob = server.sign_up("bob").await;
+    let link = ada.save("https://1.1.1.1/a").await.expect(201).json()["link"].clone();
+    let path = format!("/api/links/{}/preview", link["id"].as_str().unwrap());
+    let put = async |person: &Person, body: Value| person.send(Method::PUT, &path, &[], Some(body)).await;
+
+    let jpeg = format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(b"\xff\xd8\xff a jpeg"));
+    // Bigger than other requests may be.
+    let webp = BASE64_STANDARD.encode([b"RIFF\0\0\0\0WEBP".as_slice(), &[7; 300_000]].concat());
+    let preview = json!({
+        "title": "A title", "description": "About it", "category": "article",
+        "metadata": { "author": "Ada" }, "thumbnail": jpeg, "screenshot": webp,
+        "url": "https://elsewhere.example/", // ignored: a link keeps its address
+    });
+    let updated = put(&ada, preview.clone()).await.expect(200).json();
+    assert_eq!((&updated["title"], &updated["category"]), (&json!("A title"), &json!("article")));
+    assert_eq!((&updated["url"], &updated["screenshot"]), (&link["url"], &json!(jpeg)));
+    assert_eq!(updated["metadata"], json!({ "author": "Ada" }));
+    let name = updated["screenshotName"].as_str().unwrap().to_owned();
+    assert!(name.starts_with("1-1-1-1-a-") && name.ends_with(".webp"), "{name}");
+    let picture = ada.get(&format!("/{}/screenshots/{name}", ada.slug)).await.expect(200);
+    assert_eq!((picture.headers["content-type"].to_str().unwrap(), picture.body.len()), ("image/webp", 300_012));
+
+    // Another one replaces it, and its file; what the owner typed stays.
+    let edit = json!({ "title": "Mine" });
+    ada.send(Method::PATCH, &format!("/api/links/{}", link["id"].as_str().unwrap()), &[], Some(edit)).await.expect(200);
+    let png = BASE64_STANDARD.encode(b"\x89PNG\r\n\x1a\n a png");
+    let again = put(&ada, json!({ "title": "Theirs", "thumbnail": jpeg, "screenshot": png })).await.expect(200).json();
+    assert_eq!((&again["title"], &again["category"]), (&json!("Mine"), &json!("webpage")));
+    assert!(again["screenshotName"].as_str().unwrap().ends_with(".png"));
+    let files = server.db.collection::<Document>("screenshots.files");
+    assert_eq!(files.count_documents(doc! {}).await.unwrap(), 1);
+
+    // Only for the owner, and only real pictures.
+    put(&bob, preview.clone()).await.expect(404);
+    put(&server.stranger(), preview.clone()).await.expect(401);
+    ada.send(Method::PUT, "/api/links/nonsense/preview", &[], Some(preview)).await.expect(404);
+    let svg = format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode("<svg onload=alert(1)>"));
+    put(&ada, json!({ "thumbnail": svg })).await.expect(400);
+    put(&ada, json!({ "thumbnail": jpeg, "screenshot": BASE64_STANDARD.encode("<html>") })).await.expect(400);
+    put(&ada, json!({ "thumbnail": jpeg, "metadata": { "author": 5 } })).await.expect(422);
+    assert_eq!(files.count_documents(doc! {}).await.unwrap(), 1);
+    server.clean_up().await;
+}
+
+#[tokio::test]
+#[ignore = "needs MongoDB"]
+async fn an_uploaded_preview_ends_the_wait_for_a_capture() {
+    let server = start(true).await;
+    let ada = server.sign_up("ada").await;
+    let path = ada.add_path().await;
+    ada.post(&path, json!({ "url": "https://1.1.1.1/a" })).await.expect(202);
+    let link = ada.links().await[0].clone();
+    assert_eq!(link["pending"], true);
+
+    let jpeg = format!("data:image/jpeg;base64,{}", BASE64_STANDARD.encode(b"\xff\xd8\xff a jpeg"));
+    let path = format!("/api/links/{}/preview", link["id"].as_str().unwrap());
+    let body = json!({ "title": "From elsewhere", "thumbnail": jpeg });
+    let updated = ada.send(Method::PUT, &path, &[], Some(body)).await.expect(200).json();
+    assert_eq!((&updated["pending"], &updated["screenshotName"]), (&json!(false), &json!("")));
+    assert!(!server.links.capture_next().await.unwrap(), "nothing left to capture");
+    assert_eq!(ada.links().await[0]["title"], "From elsewhere");
     server.clean_up().await;
 }
 

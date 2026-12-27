@@ -17,9 +17,20 @@ fn owned_by(user_id: ObjectId, name: &str) -> Document {
 
 impl Store {
     pub async fn insert_screenshot(&self, user_id: ObjectId, name: &str, webp: &[u8]) -> Result<()> {
-        let metadata = doc! { "userId": user_id, "contentType": "image/webp" };
+        self.insert_screenshot_as(user_id, name, webp, "image/webp").await
+    }
+
+    /// `content_type` is what it's served as.
+    pub async fn insert_screenshot_as(
+        &self,
+        user_id: ObjectId,
+        name: &str,
+        image: &[u8],
+        content_type: &str,
+    ) -> Result<()> {
+        let metadata = doc! { "userId": user_id, "contentType": content_type };
         let mut upload = self.screenshots.open_upload_stream(name).metadata(metadata).await?;
-        upload.write_all(webp).await?;
+        upload.write_all(image).await?;
         // Nothing shows up under this name until the stream is closed.
         upload.close().await?;
         Ok(())

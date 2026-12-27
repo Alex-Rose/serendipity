@@ -208,12 +208,36 @@ the sign-up and login endpoints set.
 | `GET /api/links`          |                               | Your links, newest first, each a link record plus its `id` and `pending` (still waiting for its background capture). |
 | `POST /api/links`         | `{ url }`                     | Captures and saves a link. Returns `{ link, warning? }`; the warning says when the page couldn't be captured. `429` past a limit. |
 | `PATCH /api/links/:id`    | `{ title?, description? }`    | Edits a link.                                                                   |
+| `PUT /api/links/:id/preview` | `{ title, description, category, metadata, thumbnail, screenshot? }` | Fills in a link's preview from a client (see below). Returns the link. |
 | `DELETE /api/links/:id`   |                               | Removes a link and its screenshot.                                              |
 | `GET /api/add-address`    |                               | Your add address's token, `{ token }`, created if you don't have one yet.       |
 | `POST /api/add-address/replace` |                         | Replaces your add address. Returns the new `{ token }`.                         |
 | `POST /api/add/:token`    | `{ url }`                     | No session needed: saves a link to the token's page and queues its capture. Returns `202 { url, queued }`, or `429` past a limit. |
 | `GET /<slug>/links.json`  |                               | A page's links, public (anyone with the address).                               |
 | `GET /<slug>/screenshots/:name` |                         | A link's full-size screenshot.                                                  |
+
+### Previews made elsewhere
+
+When the server can't make a preview (a bot check, or previews are off), a
+client on the owner's computer can make one, for example in a visible browser
+where they solve the check, and send it with `PUT /api/links/:id/preview`. Log
+in with `POST /api/login` first, and send the session cookie. The links to fill
+in are the ones from `GET /api/links` with an empty `screenshot` and
+`pending: false`.
+
+The body has a link record's fields, as the extractor (`mdlinks`) makes them:
+
+| Field | What |
+| --- | --- |
+| `title`, `description` | Cut to 300 and 1000 characters. Only used where the link has none, so what the owner typed stays. |
+| `category` | Lowercase letters, digits and `-`, e.g. `article`. Empty means `webpage`. |
+| `metadata` | At most 20 details, text only, named in letters, digits, `-` and `_`. |
+| `thumbnail` | A JPEG of at most 100 kB, as `data:image/jpeg;base64,...` (the record's `screenshot`). |
+| `screenshot` | Optional: the full-size screenshot, base64-encoded: a WebP, JPEG or PNG of at most 4 MB. |
+
+It replaces the link's preview and its screenshot file, if it had one. The
+link keeps its URL, and stops waiting for the server's own capture if it was.
+Pictures that aren't what they claim to be are refused with a `400`.
 
 ## Security
 

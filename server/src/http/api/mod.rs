@@ -10,10 +10,16 @@ use axum::{
     Router,
     extract::DefaultBodyLimit,
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 
 use super::{App, error::json_error};
+use crate::links::SCREENSHOT_MAX;
+
+/// Everything but preview uploads is tiny.
+const BODY_MAX: usize = 16 * 1024;
+/// A screenshot in base64 is a third bigger, and there's a thumbnail too.
+const PREVIEW_BODY_MAX: usize = SCREENSHOT_MAX / 3 * 4 + 512 * 1024;
 
 pub fn routes() -> Router<Arc<App>> {
     let routes = [
@@ -23,6 +29,7 @@ pub fn routes() -> Router<Arc<App>> {
         ("/me", get(accounts::me)),
         ("/links", get(links::list).post(links::add)),
         ("/links/{id}", patch(links::edit).delete(links::remove)),
+        ("/links/{id}/preview", put(links::upload_preview).layer(DefaultBodyLimit::max(PREVIEW_BODY_MAX))),
         ("/add-address", get(add::address)),
         ("/add-address/replace", post(add::replace_address)),
         ("/add/{token}", post(add::add)),
@@ -31,5 +38,5 @@ pub fn routes() -> Router<Arc<App>> {
     let router = routes.into_iter().fold(Router::new(), |router, (path, handler)| {
         router.route(path, handler.clone()).route(&format!("{path}/"), handler)
     });
-    router.fallback(async || json_error(StatusCode::NOT_FOUND, "Not found.")).layer(DefaultBodyLimit::max(16 * 1024))
+    router.fallback(async || json_error(StatusCode::NOT_FOUND, "Not found.")).layer(DefaultBodyLimit::max(BODY_MAX))
 }

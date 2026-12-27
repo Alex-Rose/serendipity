@@ -17,7 +17,7 @@ use mongodb::{
 };
 
 pub use self::{
-    links::{CaptureStatus, ClaimOutcome, Link, LinkContent, LinkEdit},
+    links::{CaptureStatus, ClaimOutcome, Link, LinkContent, LinkEdit, LinkPreview},
     reservations::Reservation,
     screenshots::Screenshot,
     sessions::Session,
